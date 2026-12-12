@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -10,9 +12,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
-import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,33 +40,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.bluetooth.BluetoothUiState
 import com.example.bluetooth.BtConnectionState
 import com.example.bluetooth.DiscoveredBtDevice
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberDim
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ConsolePanelElevated
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalDspPalette
 
 /**
- * Jile Car Audio DSP Bluetooth Communication Screen (Classic SPP + BLE GATT + Loopback Test + Protocol Log).
+ * Dual-Mode Bluetooth Screen:
+ * 1) Standard Bluetooth Audio (A2DP) — detects & routes real-time 2.1 DSP sound to regular BT speakers/car headunits
+ * 2) Jile DSP Hardware Link (Classic SPP + BLE GATT + Loopback Test + 0xAA 0x55 Hex Protocol Log)
  */
 @Composable
 fun BluetoothJileScreen(
     btState: BluetoothUiState,
     onPermissionsUpdated: () -> Unit,
+    onRefreshStandardBt: () -> Unit,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnectDevice: (DiscoveredBtDevice) -> Unit,
@@ -72,6 +70,9 @@ fun BluetoothJileScreen(
     onRecallHardwareSlot: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
+    val context = LocalContext.current
+
     val permissionsNeeded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         arrayOf(
             android.Manifest.permission.BLUETOOTH_SCAN,
@@ -92,6 +93,7 @@ fun BluetoothJileScreen(
     }
 
     val isConnected = btState.connectionState == BtConnectionState.CONNECTED
+    val a2dpName = btState.activeAudioBtDeviceName
 
     Column(
         modifier = modifier
@@ -99,13 +101,111 @@ fun BluetoothJileScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Jile DSP Connection Status Card
+        // 1. Standard Bluetooth Audio (A2DP) Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, if (isConnected) PhosphorGreen else ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(
+                    width = 1.dp,
+                    color = if (a2dpName != null) palette.secondary else palette.border,
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .padding(12.dp)
+                .testTag("bt_standard_audio_card"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (a2dpName != null) palette.secondary.copy(alpha = 0.2f) else palette.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Speaker,
+                            contentDescription = null,
+                            tint = if (a2dpName != null) palette.secondary else palette.primaryBright
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "บลูทูธเสียงทั่วไป (Standard BT Audio / A2DP)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (a2dpName != null) "เชื่อมต่อเสียงออก: $a2dpName"
+                            else "ยังไม่ได้เชื่อมลำโพง/เครื่องเสียงรถผ่าน A2DP",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (a2dpName != null) palette.secondary else palette.textSecondary
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "ใช้สำหรับส่งสัญญาณเสียง 2.1 ที่จูนจากแอปออกไปยังลำโพงบลูทูธทั่วไป หรือวิทยุติดรถยนต์ที่รองรับ BT Audio",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRefreshStandardBt,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("bt_refresh_a2dp_btn")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("รีเฟรชสถานะ", style = MaterialTheme.typography.labelSmall)
+                }
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.tertiary,
+                        contentColor = palette.background
+                    ),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .testTag("bt_open_system_settings_btn")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("ตั้งค่าบลูทูธเครื่อง", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 2. Jile DSP Data Connection Status Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, if (isConnected) palette.secondary else palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -115,6 +215,7 @@ fun BluetoothJileScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -122,29 +223,26 @@ fun BluetoothJileScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(if (isConnected) PhosphorGreen.copy(alpha = 0.2f) else ObsidianVoid),
+                            .background(if (isConnected) palette.secondary.copy(alpha = 0.2f) else palette.background),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = when {
-                                isConnected -> Icons.Default.BluetoothConnected
-                                btState.isScanning -> Icons.Default.BluetoothSearching
-                                else -> Icons.Default.Bluetooth
-                            },
+                            imageVector = if (isConnected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
                             contentDescription = null,
-                            tint = if (isConnected) PhosphorGreen else ElectricCyan
+                            tint = if (isConnected) palette.secondary else palette.tertiary
                         )
                     }
                     Column {
                         Text(
-                            text = btState.connectedDeviceName ?: "Jile Car Audio DSP",
+                            text = btState.connectedDeviceName ?: "ส่งข้อมูลผ่าน Jile Car Audio DSP",
                             style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "${btState.connectionState.label} (${btState.transportType.label})",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isConnected) PhosphorGreen else TextSecondary
+                            color = if (isConnected) palette.secondary else palette.textSecondary
                         )
                     }
                 }
@@ -152,7 +250,7 @@ fun BluetoothJileScreen(
                 Text(
                     text = "TX:${btState.txPacketCount} RX:${btState.rxPacketCount}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AmberBright
+                    color = palette.primaryBright
                 )
             }
 
@@ -160,11 +258,10 @@ fun BluetoothJileScreen(
                 Text(
                     text = btState.lastError,
                     style = MaterialTheme.typography.bodySmall,
-                    color = SignalRed
+                    color = palette.danger
                 )
             }
 
-            // Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -172,7 +269,7 @@ fun BluetoothJileScreen(
                 if (!btState.hasPermissions) {
                     Button(
                         onClick = { permLauncher.launch(permissionsNeeded) },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.tertiary, contentColor = palette.background),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("bt_grant_permission_btn")
@@ -182,12 +279,12 @@ fun BluetoothJileScreen(
                 } else {
                     Button(
                         onClick = { if (btState.isScanning) onStopScan() else onStartScan() },
-                        colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = ObsidianVoid),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.background),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("bt_scan_btn")
                     ) {
-                        Text(if (btState.isScanning) "หยุดสแกน" else "สแกนหา Jile DSP", fontWeight = FontWeight.Bold)
+                        Text(if (btState.isScanning) "หยุดสแกน" else "สแกนหา Jile / BT", fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -196,7 +293,7 @@ fun BluetoothJileScreen(
                         onClick = onDisconnect,
                         modifier = Modifier.weight(0.8f)
                     ) {
-                        Text("ตัดการเชื่อมต่อ", color = SignalRed)
+                        Text("ตัดการเชื่อมต่อ", color = palette.danger)
                     }
                 } else {
                     OutlinedButton(
@@ -211,13 +308,13 @@ fun BluetoothJileScreen(
             }
         }
 
-        // 2. Auto-Sync, Full Sync & Hardware DSP Memory Slots (M1..M6)
+        // 3. Auto-Sync, Full Sync & Hardware DSP Memory Slots (M1..M6)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -227,29 +324,29 @@ fun BluetoothJileScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-Sync เรียลไทม์ไปยัง Jile DSP", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    Text("ส่งแพ็กเก็ตจูนทันทีที่เลื่อนเฟดเดอร์หรือจุดกราฟ", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("Auto-Sync เรียลไทม์ไปยัง Jile DSP", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text("ส่งแพ็กเก็ตจูน 2.1 ทันทีที่เลื่อนเฟดเดอร์หรือจุดกราฟ", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
                 Switch(
                     checked = btState.autoSyncOnTune,
                     onCheckedChange = onToggleAutoSync,
-                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianVoid, checkedTrackColor = PhosphorGreen)
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.background, checkedTrackColor = palette.secondary)
                 )
             }
 
             Button(
                 onClick = onFullSync,
                 enabled = isConnected,
-                colors = ButtonDefaults.buttonColors(containerColor = PhosphorGreen, contentColor = ObsidianVoid),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.secondary, contentColor = palette.background),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("bt_full_sync_btn")
             ) {
                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                Text("ซิงค์ค่าทั้งหมดไปที่เครื่อง Jile DSP ตอนนี้", fontWeight = FontWeight.Bold)
+                Text("ซิงค์ค่าทั้งหมด 2.1 ไปที่เครื่อง Jile DSP", fontWeight = FontWeight.Bold)
             }
 
-            Text("หน่วยความจำบนเครื่อง Jile DSP (Hardware Slots)", style = MaterialTheme.typography.labelMedium, color = AmberBright)
+            Text("หน่วยความจำบนเครื่อง Jile DSP (Hardware Slots)", style = MaterialTheme.typography.labelMedium, color = palette.primaryBright)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -259,17 +356,17 @@ fun BluetoothJileScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(ObsidianVoid)
-                            .border(1.dp, ConsoleBorder, RoundedCornerShape(7.dp))
+                            .background(palette.background)
+                            .border(1.dp, palette.border, RoundedCornerShape(7.dp))
                             .padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("M$slot", style = MaterialTheme.typography.labelMedium, color = AmberBright, fontWeight = FontWeight.Bold)
+                        Text("M$slot", style = MaterialTheme.typography.labelMedium, color = palette.primaryBright, fontWeight = FontWeight.Bold)
                         Text(
                             text = "LOAD",
                             style = MaterialTheme.typography.labelSmall,
-                            color = ElectricCyan,
+                            color = palette.tertiary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .clickable(enabled = isConnected) { onRecallHardwareSlot(slot) }
@@ -278,7 +375,7 @@ fun BluetoothJileScreen(
                         Text(
                             text = "SAVE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PhosphorGreen,
+                            color = palette.secondary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .clickable(enabled = isConnected) { onSaveHardwareSlot(slot) }
@@ -289,27 +386,27 @@ fun BluetoothJileScreen(
             }
         }
 
-        // 3. Discovered & Paired Devices List
+        // 4. Discovered & Paired Devices List
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "อุปกรณ์ Bluetooth ที่พบ (${btState.devices.size})",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
 
             if (btState.devices.isEmpty()) {
                 Text(
-                    text = "ยังไม่พบอุปกรณ์บลูทูธ กด \"สแกนหา Jile DSP\" หรือจับคู่บลูทูธของรถในตั้งค่าเครื่องก่อน",
+                    text = "ยังไม่พบอุปกรณ์บลูทูธ กด \"สแกนหา Jile / BT\" หรือจับคู่บลูทูธในตั้งค่าเครื่องก่อน",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = palette.textSecondary
                 )
             } else {
                 btState.devices.forEach { dev ->
@@ -317,62 +414,62 @@ fun BluetoothJileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ObsidianVoid)
-                            .border(1.dp, if (dev.isLikelyJile) AmberPrimary else ConsoleBorder, RoundedCornerShape(8.dp))
+                            .background(palette.background)
+                            .border(1.dp, if (dev.isLikelyJile) palette.primary else palette.border, RoundedCornerShape(8.dp))
                             .clickable { onConnectDevice(dev) }
                             .padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(dev.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(dev.name, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                                 if (dev.isLikelyJile) {
                                     Text(
                                         text = "JILE DSP",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = AmberBright,
+                                        color = palette.primaryBright,
                                         modifier = Modifier
-                                            .background(AmberDim, RoundedCornerShape(4.dp))
+                                            .background(palette.primaryDim, RoundedCornerShape(4.dp))
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
                             Text(
-                                text = "${dev.address} • ${if (dev.isBle) "BLE" else "Classic SPP"}${if (dev.isPaired) " • Paired" else ""}",
+                                text = "${dev.address} • ${if (dev.isBle) "BLE" else "Classic SPP / BT"}${if (dev.isPaired) " • Paired" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = palette.textSecondary
                             )
                         }
-                        Text("เชื่อมต่อ", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, fontWeight = FontWeight.Bold)
+                        Text("เชื่อมต่อ", style = MaterialTheme.typography.labelSmall, color = palette.tertiary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // 4. Live Jile Protocol Hex Packet Monitor
+        // 5. Live Jile Protocol Hex Packet Monitor
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ObsidianVoid)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.background)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "JILE PROTOCOL MONITOR (FRAME 0xAA 0x55)",
                 style = MaterialTheme.typography.labelMedium,
-                color = PhosphorGreen
+                color = palette.secondary
             )
             if (btState.logs.isEmpty()) {
-                Text("ยังไม่มีทราฟฟิกแพ็กเก็ต", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Text("ยังไม่มีทราฟฟิกแพ็กเก็ต", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
             } else {
                 btState.logs.take(12).forEach { log ->
                     val dirColor = when (log.direction) {
-                        "TX" -> AmberBright
-                        "RX" -> PhosphorGreen
-                        else -> ElectricCyan
+                        "TX" -> palette.primaryBright
+                        "RX" -> palette.secondary
+                        else -> palette.tertiary
                     }
                     Text(
                         text = "${log.timestamp} [${log.direction}] ${log.message}",

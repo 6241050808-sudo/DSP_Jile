@@ -16,7 +16,7 @@ import com.example.dsp.DspConfiguration
 import com.example.dsp.FilterSlope
 import com.example.dsp.FilterType
 import com.example.dsp.MasterEffects
-import com.example.dsp.defaultChannels
+import com.example.dsp.default21Channels
 import com.example.dsp.defaultEqBands
 import kotlinx.coroutines.flow.Flow
 
@@ -50,7 +50,7 @@ interface PresetDao {
     suspend fun setPinned(id: Long, pinned: Boolean)
 }
 
-@Database(entities = [PresetEntity::class], version = 1, exportSchema = false)
+@Database(entities = [PresetEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun presetDao(): PresetDao
 
@@ -64,7 +64,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "jile_dsp_presets.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
@@ -76,46 +79,46 @@ class PresetRepository(private val dao: PresetDao) {
 
     suspend fun ensureFactoryPresetsSeeded() {
         if (dao.getPresetCount() > 0) return
+        val base = default21Channels()
         val factoryConfigs = listOf(
-            Triple("SQ Reference", "จูนเวทีเสียงสมดุล 8 แชนแนล + Time Alignment", true) to DspConfiguration(
-                presetName = "SQ Reference",
-                channels = defaultChannels()
+            Triple("SQ 2.1 Reference", "จูนเวทีเสียง 2.1 สมดุล + Time Alignment", true) to DspConfiguration(
+                presetName = "SQ 2.1 Reference",
+                channels = base
             ),
-            Triple("SPL Bass Punch", "เน้นเบสกระแทกหนักแน่น 45-80Hz + Dynamic Bass", true) to DspConfiguration(
-                presetName = "SPL Bass Punch",
-                channels = defaultChannels().map { ch ->
-                    when (ch.id) {
-                        6, 7 -> ch.copy(
+            Triple("SPL 2.1 Bass", "เน้นซับวูฟเฟอร์หนักแน่น 45-80Hz + Dynamic Bass", true) to DspConfiguration(
+                presetName = "SPL 2.1 Bass",
+                channels = base.map { ch ->
+                    if (ch.id == 2) {
+                        ch.copy(
                             levelDb = 3.5f,
                             eqBands = defaultEqBands(listOf(5.0f, 4.0f, 1.5f, -1.0f, 0f, 0f, 0f, 0f, 0f, 0f)),
                             crossover = CrossoverConfig(30f, FilterType.BUTTERWORTH, FilterSlope.DB_24, 90f, FilterType.LINKWITZ_RILEY, FilterSlope.DB_24)
                         )
-                        else -> ch.copy(
-                            eqBands = defaultEqBands(listOf(2.0f, 1.5f, 0f, -1.5f, 0f, 1.0f, 2.0f, 2.5f, 2.0f, 1.5f))
-                        )
+                    } else {
+                        ch.copy(eqBands = defaultEqBands(listOf(2.0f, 1.5f, 0f, -1.5f, 0f, 1.0f, 2.0f, 2.5f, 2.0f, 1.5f)))
                     }
                 },
                 effects = MasterEffects(dynamicBassDb = 4.5f, compThresholdDb = -10f, compRatio = 3.5f)
             ),
-            Triple("Vocal & Acoustic", "เสียงร้องเด่นใส อบอุ่น พร้อม Reverb ห้องคอนเสิร์ต", true) to DspConfiguration(
+            Triple("Vocal & Acoustic", "เสียงร้องใสเด่น อบอุ่น พร้อม Reverb ห้องคอนเสิร์ต", true) to DspConfiguration(
                 presetName = "Vocal & Acoustic",
-                channels = defaultChannels().map { ch ->
-                    if (ch.id in 0..3) {
+                channels = base.map { ch ->
+                    if (ch.id in 0..1) {
                         ch.copy(eqBands = defaultEqBands(listOf(-1.0f, 0f, 1.0f, 2.5f, 3.0f, 2.5f, 1.5f, 1.0f, 0.5f, 0f)))
                     } else ch
                 },
                 effects = MasterEffects(reverbEnabled = true, reverbMix = 0.24f, reverbRoomSize = 0.52f, dynamicBassDb = 1.0f)
             ),
-            Triple("EDM / Wide Stage", "เวทีเสียงกว้าง 1.35x ปลายแหลมคมชัด เบสกระชับ", false) to DspConfiguration(
-                presetName = "EDM / Wide Stage",
-                channels = defaultChannels().map { ch ->
+            Triple("Wide Stage 2.1", "เวทีเสียงกว้าง 1.35x ปลายแหลมคมชัด เบสกระชับ", false) to DspConfiguration(
+                presetName = "Wide Stage 2.1",
+                channels = base.map { ch ->
                     ch.copy(eqBands = defaultEqBands(listOf(3.5f, 2.5f, 0.5f, -2.0f, -1.0f, 0.5f, 2.5f, 3.5f, 4.0f, 3.0f)))
                 },
                 effects = MasterEffects(stereoWidth = 1.35f, dynamicBassDb = 3.0f, loudnessContour = true)
             ),
-            Triple("Flat Reset", "ค่ามาตรฐานเรียบสนิท 0 dB ไม่มี Delay สำหรับเริ่มจูนใหม่", false) to DspConfiguration(
-                presetName = "Flat Reset",
-                channels = defaultChannels().map { ch ->
+            Triple("Flat 2.1 Reset", "ค่ามาตรฐานเรียบสนิท 0 dB ไม่มี Delay สำหรับเริ่มจูนใหม่", false) to DspConfiguration(
+                presetName = "Flat 2.1 Reset",
+                channels = base.map { ch ->
                     ch.copy(
                         levelDb = 0f,
                         eqBands = defaultEqBands(),
@@ -149,13 +152,13 @@ class PresetRepository(private val dao: PresetDao) {
         existingId: Long = 0L,
         isPinned: Boolean = true
     ): Long {
-        val cleanName = name.trim().ifEmpty { "My DSP Setup" }
+        val cleanName = name.trim().ifEmpty { "My 2.1 Setup" }
         val updatedConfig = config.copy(presetName = cleanName)
         return dao.insertPreset(
             PresetEntity(
                 id = existingId,
                 name = cleanName,
-                description = description.ifBlank { "บันทึกการปรับแต่งเสียงส่วนตัว" },
+                description = description.ifBlank { "บันทึกการปรับแต่งเสียง 2.1 ส่วนตัว" },
                 category = "User",
                 isFactory = false,
                 isPinned = isPinned,

@@ -37,25 +37,30 @@ enum class DelayUnit(val label: String) {
     INCH("INCH")
 }
 
-enum class AudioSource(val label: String, val isInternalPlayback: Boolean) {
-    BUILT_IN_GROOVE("Demo Track", true),
-    PINK_NOISE("Pink Noise", true),
-    SINE_SWEEP("20-20k Sweep", true),
-    SUB_PULSE("Sub Bass Pulse", true),
-    AUDIO_FILE("Audio File", true),
-    BT_STREAM("BT Audio", false),
-    USB("USB", false),
-    CD("CD", false),
-    AUX("AUX", false),
-    OPTICAL("Optical", false)
+/**
+ * Hardware input source selected on Jile DSP unit.
+ */
+enum class AudioSource(val label: String) {
+    BT_AUDIO("BT Audio (A2DP)"),
+    USB("USB"),
+    AUX("AUX"),
+    OPTICAL("Optical")
 }
 
-enum class ChannelGroupMode(val label: String) {
-    NONE("Independent"),
-    FRONT("Grouping Front"),
-    REAR("Grouping Rear"),
-    BASS("Grouping Bass"),
-    ALL("Grouping All")
+/**
+ * Real-time RTA Spectrum input source on smartphone:
+ * - DEVICE_MUSIC: reads FFT from currently playing music on the phone (Visualizer session 0)
+ * - MICROPHONE: reads live audio directly from the mobile microphone (AudioRecord)
+ */
+enum class SpectrumSource(val label: String, val shortLabel: String) {
+    DEVICE_MUSIC("เพลงที่กำลังเล่นในเครื่อง", "เพลงในเครื่อง"),
+    MICROPHONE("ไมโครโฟนจากมือถือโดยตรง", "ไมค์มือถือ")
+}
+
+enum class RtaSmoothing(val label: String, val alpha: Float) {
+    FAST("เร็ว", 0.25f),
+    MEDIUM("กลาง", 0.55f),
+    SLOW("นุ่มนวล", 0.80f)
 }
 
 data class EqBand(
@@ -95,15 +100,19 @@ data class ChannelDelayConfig(
     }
 }
 
+/**
+ * 2.1 Channel DSP model:
+ * 0 = L (Main Left)
+ * 1 = R (Main Right)
+ * 2 = SUB (Subwoofer)
+ */
 data class DspChannel(
-    val id: Int, // 0..7
-    val code: String, // "A".."H"
+    val id: Int, // 0=L, 1=R, 2=SUB
+    val code: String, // "L", "R", "SUB"
     val shortName: String,
     val fullName: String,
-    val pairIndex: Int, // 0=(1-2), 1=(3-4), 2=(5-6), 3=(7-8)
     val levelDb: Float = 0f, // -60..+6 dB
     val muted: Boolean = false,
-    val solo: Boolean = false,
     val eqMode: EqMode = EqMode.PEQ,
     val eqBypass: Boolean = false,
     val eqBands: List<EqBand> = defaultEqBands(),
@@ -115,7 +124,7 @@ data class MasterEffects(
     val masterVolumeDb: Float = -3f,
     val masterMuted: Boolean = false,
     val globalBypass: Boolean = false,
-    val inputSource: AudioSource = AudioSource.BUILT_IN_GROOVE,
+    val inputSource: AudioSource = AudioSource.BT_AUDIO,
     val compressorEnabled: Boolean = true,
     val compThresholdDb: Float = -12f,
     val compRatio: Float = 3.0f,
@@ -131,11 +140,10 @@ data class MasterEffects(
 
 data class DspConfiguration(
     val presetId: Long = 1L,
-    val presetName: String = "SQ Reference",
+    val presetName: String = "SQ 2.1 Reference",
     val delayUnit: DelayUnit = DelayUnit.MS,
-    val channels: List<DspChannel> = defaultChannels(),
-    val linkedPairs: Set<Int> = setOf(0, 1, 2, 3),
-    val activeGroup: ChannelGroupMode = ChannelGroupMode.NONE,
+    val channels: List<DspChannel> = default21Channels(),
+    val linkLR: Boolean = true,
     val effects: MasterEffects = MasterEffects()
 )
 
@@ -143,10 +151,12 @@ data class AudioTelemetry(
     val spectrumBars: FloatArray = FloatArray(32),
     val masterLeftLevel: Float = 0f,
     val masterRightLevel: Float = 0f,
-    val channelLevels: FloatArray = FloatArray(8),
+    val channelLevels: FloatArray = FloatArray(3), // L, R, SUB
     val gainReductionDb: Float = 0f,
-    val isPlaying: Boolean = false,
-    val loadedFileName: String? = null
+    val spectrumSource: SpectrumSource = SpectrumSource.DEVICE_MUSIC,
+    val isRtaActive: Boolean = false,
+    val hasAudioPermission: Boolean = false,
+    val rtaStatusNote: String? = null
 )
 
 val STANDARD_10_BAND_FREQS = listOf(
@@ -165,82 +175,45 @@ fun defaultEqBands(gains: List<Float> = List(10) { 0f }): List<EqBand> =
         )
     }
 
-fun defaultChannels(): List<DspChannel> {
+fun default21Channels(): List<DspChannel> {
     val subBands = defaultEqBands(listOf(2.5f, 1.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f))
     return listOf(
         DspChannel(
-            id = 0, code = "A", shortName = "Front L", fullName = "Front Left Main",
-            pairIndex = 0, levelDb = 0f,
+            id = 0,
+            code = "L",
+            shortName = "Left",
+            fullName = "Main Left (2.1)",
+            levelDb = 0f,
             crossover = CrossoverConfig(
-                hpFreqHz = 85f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_18,
+                hpFreqHz = 80f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_18,
                 lpFreqHz = 20000f, lpType = FilterType.BUTTERWORTH, lpSlope = FilterSlope.OFF
             ),
-            delay = ChannelDelayConfig(distanceCm = 95f, additionalDelayMs = 0f)
+            delay = ChannelDelayConfig(distanceCm = 100f, additionalDelayMs = 0f)
         ),
         DspChannel(
-            id = 1, code = "B", shortName = "Front R", fullName = "Front Right Main",
-            pairIndex = 0, levelDb = 0f,
+            id = 1,
+            code = "R",
+            shortName = "Right",
+            fullName = "Main Right (2.1)",
+            levelDb = 0f,
             crossover = CrossoverConfig(
-                hpFreqHz = 85f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_18,
+                hpFreqHz = 80f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_18,
                 lpFreqHz = 20000f, lpType = FilterType.BUTTERWORTH, lpSlope = FilterSlope.OFF
             ),
-            delay = ChannelDelayConfig(distanceCm = 135f, additionalDelayMs = 0f)
+            delay = ChannelDelayConfig(distanceCm = 140f, additionalDelayMs = 0f)
         ),
         DspChannel(
-            id = 2, code = "C", shortName = "Mid L", fullName = "Front Left Midbass",
-            pairIndex = 1, levelDb = -1.5f,
-            crossover = CrossoverConfig(
-                hpFreqHz = 70f, hpType = FilterType.LINKWITZ_RILEY, hpSlope = FilterSlope.DB_12,
-                lpFreqHz = 3500f, lpType = FilterType.LINKWITZ_RILEY, lpSlope = FilterSlope.DB_12
-            ),
-            delay = ChannelDelayConfig(distanceCm = 110f, additionalDelayMs = 0f)
-        ),
-        DspChannel(
-            id = 3, code = "D", shortName = "Mid R", fullName = "Front Right Midbass",
-            pairIndex = 1, levelDb = -1.5f,
-            crossover = CrossoverConfig(
-                hpFreqHz = 70f, hpType = FilterType.LINKWITZ_RILEY, hpSlope = FilterSlope.DB_12,
-                lpFreqHz = 3500f, lpType = FilterType.LINKWITZ_RILEY, lpSlope = FilterSlope.DB_12
-            ),
-            delay = ChannelDelayConfig(distanceCm = 148f, additionalDelayMs = 0f)
-        ),
-        DspChannel(
-            id = 4, code = "E", shortName = "Rear L", fullName = "Rear Left Fill",
-            pairIndex = 2, levelDb = -3.0f,
-            crossover = CrossoverConfig(
-                hpFreqHz = 100f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_12,
-                lpFreqHz = 16000f, lpType = FilterType.BUTTERWORTH, lpSlope = FilterSlope.DB_6
-            ),
-            delay = ChannelDelayConfig(distanceCm = 160f, additionalDelayMs = 0f)
-        ),
-        DspChannel(
-            id = 5, code = "F", shortName = "Rear R", fullName = "Rear Right Fill",
-            pairIndex = 2, levelDb = -3.0f,
-            crossover = CrossoverConfig(
-                hpFreqHz = 100f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_12,
-                lpFreqHz = 16000f, lpType = FilterType.BUTTERWORTH, lpSlope = FilterSlope.DB_6
-            ),
-            delay = ChannelDelayConfig(distanceCm = 185f, additionalDelayMs = 0f)
-        ),
-        DspChannel(
-            id = 6, code = "G", shortName = "SUB L", fullName = "Subwoofer Left",
-            pairIndex = 3, levelDb = 1.5f,
+            id = 2,
+            code = "SUB",
+            shortName = "Subwoofer",
+            fullName = "Subwoofer (.1)",
+            levelDb = 1.5f,
             eqBands = subBands,
             crossover = CrossoverConfig(
                 hpFreqHz = 28f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_24,
                 lpFreqHz = 80f, lpType = FilterType.LINKWITZ_RILEY, lpSlope = FilterSlope.DB_24
             ),
-            delay = ChannelDelayConfig(distanceCm = 210f, additionalDelayMs = 0f)
-        ),
-        DspChannel(
-            id = 7, code = "H", shortName = "SUB R", fullName = "Subwoofer Right",
-            pairIndex = 3, levelDb = 1.5f,
-            eqBands = subBands,
-            crossover = CrossoverConfig(
-                hpFreqHz = 28f, hpType = FilterType.BUTTERWORTH, hpSlope = FilterSlope.DB_24,
-                lpFreqHz = 80f, lpType = FilterType.LINKWITZ_RILEY, lpSlope = FilterSlope.DB_24
-            ),
-            delay = ChannelDelayConfig(distanceCm = 210f, additionalDelayMs = 0f)
+            delay = ChannelDelayConfig(distanceCm = 200f, additionalDelayMs = 0f)
         )
     )
 }

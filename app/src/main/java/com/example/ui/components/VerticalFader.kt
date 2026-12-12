@@ -18,16 +18,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.LocalDspPalette
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Precision vertical audio fader matching studio/car DSP consoles.
- * Supports tap-to-jump and smooth vertical drag; double-tap resets to center/defaultValue.
+ * Theme-aware precision vertical audio fader.
  */
 @Composable
 fun VerticalFader(
@@ -36,12 +32,13 @@ fun VerticalFader(
     onValueChange: (Float) -> Unit,
     defaultValue: Float = 0f,
     isCenterZero: Boolean = true,
-    activeColor: Color = AmberPrimary,
+    activeColor: Color = LocalDspPalette.current.primary,
     enabled: Boolean = true,
     width: Dp = 36.dp,
     height: Dp = 136.dp,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
     val currentOnChange by rememberUpdatedState(onValueChange)
     val minVal = valueRange.start
     val maxVal = valueRange.endInclusive
@@ -81,41 +78,38 @@ fun VerticalFader(
             val trackH = (size.height - pad * 2f).coerceAtLeast(1f)
             val centerX = size.width * 0.5f
 
-            // Tick marks
             for (t in 0..6) {
                 val ty = pad + (t / 6f) * trackH
                 val tickW = if (t == 3 && isCenterZero) 10.dp.toPx() else 6.dp.toPx()
                 drawLine(
-                    color = if (t == 3 && isCenterZero) TextMuted else ConsoleBorder,
+                    color = if (t == 3 && isCenterZero) palette.textMuted else palette.border,
                     start = Offset(centerX - tickW - 4.dp.toPx(), ty),
                     end = Offset(centerX - 4.dp.toPx(), ty),
                     strokeWidth = 1.dp.toPx()
                 )
                 drawLine(
-                    color = if (t == 3 && isCenterZero) TextMuted else ConsoleBorder,
+                    color = if (t == 3 && isCenterZero) palette.textMuted else palette.border,
                     start = Offset(centerX + 4.dp.toPx(), ty),
                     end = Offset(centerX + tickW + 4.dp.toPx(), ty),
                     strokeWidth = 1.dp.toPx()
                 )
             }
 
-            // Track groove
             val grooveW = 6.dp.toPx()
             drawRoundRect(
-                color = ObsidianVoid,
+                color = palette.background,
                 topLeft = Offset(centerX - grooveW * 0.5f, pad),
                 size = Size(grooveW, trackH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             )
 
-            // Active fill
             val thumbY = pad + (1f - norm) * trackH
-            val fillColor = if (enabled) activeColor else TextMuted
+            val fillColor = if (enabled) activeColor else palette.textMuted
             if (isCenterZero) {
                 val zeroNorm = ((0f - minVal) / (maxVal - minVal)).coerceIn(0f, 1f)
                 val zeroY = pad + (1f - zeroNorm) * trackH
                 val topY = minOf(thumbY, zeroY)
-                val barH = kotlin.math.abs(thumbY - zeroY)
+                val barH = abs(thumbY - zeroY)
                 drawRoundRect(
                     color = fillColor,
                     topLeft = Offset(centerX - grooveW * 0.5f, topY),
@@ -131,17 +125,16 @@ fun VerticalFader(
                 )
             }
 
-            // Fader Cap
             val capW = 24.dp.toPx()
             val capH = 14.dp.toPx()
             drawRoundRect(
-                color = Color(0xFF334155),
+                color = palette.panelElevated,
                 topLeft = Offset(centerX - capW * 0.5f, thumbY - capH * 0.5f),
                 size = Size(capW, capH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             )
             drawLine(
-                color = if (enabled) TextPrimary else TextMuted,
+                color = if (enabled) palette.textPrimary else palette.textMuted,
                 start = Offset(centerX - capW * 0.36f, thumbY),
                 end = Offset(centerX + capW * 0.36f, thumbY),
                 strokeWidth = 2.dp.toPx()

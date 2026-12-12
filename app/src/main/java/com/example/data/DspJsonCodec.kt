@@ -3,7 +3,6 @@ package com.example.data
 import android.util.Base64
 import com.example.dsp.AudioSource
 import com.example.dsp.ChannelDelayConfig
-import com.example.dsp.ChannelGroupMode
 import com.example.dsp.CrossoverConfig
 import com.example.dsp.DelayUnit
 import com.example.dsp.DspChannel
@@ -14,7 +13,7 @@ import com.example.dsp.EqMode
 import com.example.dsp.FilterSlope
 import com.example.dsp.FilterType
 import com.example.dsp.MasterEffects
-import com.example.dsp.defaultChannels
+import com.example.dsp.default21Channels
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -23,7 +22,7 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * Lossless JSON & compressed share-code codec for saving, exporting, and sharing Jile DSP presets.
+ * Lossless JSON & compressed share-code codec for saving, exporting, and sharing 2.1 Jile DSP presets.
  */
 object DspJsonCodec {
 
@@ -31,11 +30,11 @@ object DspJsonCodec {
 
     fun toJsonString(config: DspConfiguration): String {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
+        root.put("topology", "2.1")
         root.put("presetName", config.presetName)
         root.put("delayUnit", config.delayUnit.name)
-        root.put("activeGroup", config.activeGroup.name)
-        root.put("linkedPairs", JSONArray(config.linkedPairs.toList()))
+        root.put("linkLR", config.linkLR)
 
         val fx = config.effects
         val fxObj = JSONObject().apply {
@@ -58,13 +57,12 @@ object DspJsonCodec {
         root.put("effects", fxObj)
 
         val chArray = JSONArray()
-        config.channels.forEach { ch ->
+        config.channels.take(3).forEach { ch ->
             val chObj = JSONObject().apply {
                 put("id", ch.id)
                 put("code", ch.code)
                 put("shortName", ch.shortName)
                 put("fullName", ch.fullName)
-                put("pairIndex", ch.pairIndex)
                 put("levelDb", ch.levelDb.toDouble())
                 put("muted", ch.muted)
                 put("eqMode", ch.eqMode.name)
@@ -105,15 +103,7 @@ object DspJsonCodec {
         val root = JSONObject(jsonText)
         val presetName = root.optString("presetName", "Imported Preset")
         val delayUnit = enumOrDefault(root.optString("delayUnit"), DelayUnit.MS)
-        val activeGroup = enumOrDefault(root.optString("activeGroup"), ChannelGroupMode.NONE)
-
-        val linkedSet = mutableSetOf<Int>()
-        val linkedArr = root.optJSONArray("linkedPairs")
-        if (linkedArr != null) {
-            for (i in 0 until linkedArr.length()) linkedSet += linkedArr.getInt(i)
-        } else {
-            linkedSet += setOf(0, 1, 2, 3)
-        }
+        val linkLR = root.optBoolean("linkLR", true)
 
         val fxObj = root.optJSONObject("effects")
         val fx = if (fxObj != null) {
@@ -121,7 +111,7 @@ object DspJsonCodec {
                 masterVolumeDb = fxObj.optDouble("masterVolumeDb", -3.0).toFloat(),
                 masterMuted = fxObj.optBoolean("masterMuted", false),
                 globalBypass = fxObj.optBoolean("globalBypass", false),
-                inputSource = enumOrDefault(fxObj.optString("inputSource"), AudioSource.BUILT_IN_GROOVE),
+                inputSource = enumOrDefault(fxObj.optString("inputSource"), AudioSource.BT_AUDIO),
                 compressorEnabled = fxObj.optBoolean("compressorEnabled", true),
                 compThresholdDb = fxObj.optDouble("compThresholdDb", -12.0).toFloat(),
                 compRatio = fxObj.optDouble("compRatio", 3.0).toFloat(),
@@ -136,10 +126,10 @@ object DspJsonCodec {
             )
         } else MasterEffects()
 
-        val defaults = defaultChannels()
+        val defaults = default21Channels()
         val chArr = root.optJSONArray("channels")
         val channels = if (chArr != null && chArr.length() > 0) {
-            (0 until chArr.length()).map { idx ->
+            (0 until minOf(chArr.length(), 3)).map { idx ->
                 val chObj = chArr.getJSONObject(idx)
                 val fallback = defaults.getOrElse(idx) { defaults.first() }
                 val xObj = chObj.optJSONObject("crossover")
@@ -179,11 +169,10 @@ object DspJsonCodec {
                 } else fallback.eqBands
 
                 DspChannel(
-                    id = chObj.optInt("id", fallback.id),
-                    code = chObj.optString("code", fallback.code),
-                    shortName = chObj.optString("shortName", fallback.shortName),
-                    fullName = chObj.optString("fullName", fallback.fullName),
-                    pairIndex = chObj.optInt("pairIndex", fallback.pairIndex),
+                    id = idx,
+                    code = fallback.code,
+                    shortName = fallback.shortName,
+                    fullName = fallback.fullName,
                     levelDb = chObj.optDouble("levelDb", 0.0).toFloat(),
                     muted = chObj.optBoolean("muted", false),
                     eqMode = enumOrDefault(chObj.optString("eqMode"), EqMode.PEQ),
@@ -195,12 +184,15 @@ object DspJsonCodec {
             }
         } else defaults
 
+        val finalChannels = if (channels.size < 3) {
+            channels + defaults.drop(channels.size)
+        } else channels
+
         DspConfiguration(
             presetName = presetName,
             delayUnit = delayUnit,
-            channels = channels,
-            linkedPairs = linkedSet,
-            activeGroup = activeGroup,
+            channels = finalChannels,
+            linkLR = linkLR,
             effects = fx
         )
     }

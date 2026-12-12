@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,24 +39,12 @@ import com.example.dsp.DspChannel
 import com.example.dsp.MasterEffects
 import com.example.ui.components.SegmentedLedMeter
 import com.example.ui.components.VerticalFader
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberDim
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ChannelPairColors
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ConsolePanelElevated
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalDspPalette
 import kotlin.math.roundToInt
 
 /**
- * 8-Channel Output Mixer (faders, mute, 0/180 phase, live meters) + Real-Time Dynamics & Spatial FX.
+ * Clean 2.1 Output Trim (L / R / SUB level, mute, 0/180 phase, live meters) +
+ * Real-Time Dynamics Compressor & Spatial FX (8-channel mixer removed).
  */
 @Composable
 fun MixerEffectsScreen(
@@ -70,77 +58,77 @@ fun MixerEffectsScreen(
     onUpdateEffects: ((MasterEffects) -> MasterEffects) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. 8-Channel Output Mixer Strip (matches a/d/s/ bottom faders + JL Audio TüN outputs)
+        // 1. Clean 2.1 Output Trim (L, R, SUB)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "OUTPUT MIXER (8-CH LEVEL TRIM & METERS)",
+                text = "2.1 OUTPUT TRIM (L • R • SUB)",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 channels.forEach { ch ->
                     val isSel = ch.id == selectedChannelId
-                    val pairColor = ChannelPairColors[ch.pairIndex]
+                    val chColor = palette.channelColors.getOrElse(ch.id) { palette.primary }
                     val level = telemetry.channelLevels.getOrElse(ch.id) { 0f }
 
                     Column(
                         modifier = Modifier
-                            .width(74.dp)
+                            .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSel) ConsolePanelElevated else ObsidianVoid)
-                            .border(1.dp, if (isSel) pairColor else ConsoleBorder, RoundedCornerShape(8.dp))
+                            .background(if (isSel) palette.panelElevated else palette.background)
+                            .border(1.dp, if (isSel) chColor else palette.border, RoundedCornerShape(8.dp))
                             .clickable { onSelectChannel(ch.id) }
-                            .padding(6.dp)
-                            .testTag("mixer_channel_${ch.code}"),
+                            .padding(8.dp)
+                            .testTag("output_21_${ch.code}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = ch.shortName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSel) pairColor else TextPrimary,
+                            text = "${ch.code} ${ch.shortName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSel) chColor else palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
 
-                        // Phase button (0' / 180')
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
-                                .background(if (ch.delay.phaseInverted) SignalRed.copy(alpha = 0.25f) else ConsolePanel)
+                                .background(if (ch.delay.phaseInverted) palette.danger.copy(alpha = 0.22f) else palette.panel)
                                 .clickable { onTogglePhase(ch.id, !ch.delay.phaseInverted) }
-                                .padding(vertical = 3.dp),
+                                .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = if (ch.delay.phaseInverted) "180°" else "0°",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (ch.delay.phaseInverted) SignalRed else ElectricCyan
+                                color = if (ch.delay.phaseInverted) palette.danger else palette.tertiary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             VerticalFader(
@@ -149,37 +137,36 @@ fun MixerEffectsScreen(
                                 onValueChange = { nextDb -> onUpdateChannelOutput(ch.id, nextDb, null) },
                                 defaultValue = 0f,
                                 isCenterZero = false,
-                                activeColor = if (ch.muted) TextMuted else SignalRed,
+                                activeColor = if (ch.muted) palette.textMuted else chColor,
                                 enabled = !ch.muted,
-                                width = 36.dp,
-                                height = 116.dp
+                                width = 40.dp,
+                                height = 110.dp
                             )
                             SegmentedLedMeter(
                                 level = level,
                                 segments = 12,
                                 isVertical = true,
                                 modifier = Modifier
-                                    .width(8.dp)
+                                    .width(10.dp)
                                     .height(100.dp)
                             )
                         }
 
-                        // Mute button
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (ch.muted) SignalRed else AmberDim)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (ch.muted) palette.danger else palette.primaryDim)
                                 .clickable { onUpdateChannelOutput(ch.id, null, !ch.muted) }
-                                .padding(vertical = 4.dp)
-                                .testTag("mixer_mute_${ch.code}"),
+                                .padding(vertical = 5.dp)
+                                .testTag("output_mute_${ch.code}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (ch.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = if (ch.muted) "Unmute ${ch.shortName}" else "Mute ${ch.shortName}",
-                                tint = if (ch.muted) TextPrimary else PhosphorGreen,
+                                tint = if (ch.muted) palette.textPrimary else palette.secondary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -187,20 +174,21 @@ fun MixerEffectsScreen(
                         Text(
                             text = if (ch.muted) "MUTE" else "${"%.1f".format(ch.levelDb)}dB",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (ch.muted) SignalRed else AmberBright
+                            color = if (ch.muted) palette.danger else palette.primaryBright,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
         }
 
-        // 2. Real-Time Dynamics (Compressor / Limiter & Dynamic Bass like a/d/s/ DB/At.Time/Re.Time)
+        // 2. Real-Time Dynamics (Compressor / Limiter & Dynamic Bass)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -210,17 +198,17 @@ fun MixerEffectsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("DYNAMICS & COMPRESSOR (Real-Time)", style = MaterialTheme.typography.titleSmall, color = AmberBright)
+                    Text("DYNAMICS & COMPRESSOR (Real-Time)", style = MaterialTheme.typography.titleSmall, color = palette.primaryBright)
                     Text(
                         text = "Gain Reduction: -${"%.1f".format(telemetry.gainReductionDb)} dB",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PhosphorGreen
+                        color = palette.secondary
                     )
                 }
                 Switch(
                     checked = effects.compressorEnabled,
                     onCheckedChange = { enabled -> onUpdateEffects { it.copy(compressorEnabled = enabled) } },
-                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianVoid, checkedTrackColor = PhosphorGreen),
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.background, checkedTrackColor = palette.secondary),
                     modifier = Modifier.testTag("compressor_switch")
                 )
             }
@@ -230,7 +218,7 @@ fun MixerEffectsScreen(
                 valueText = "+${"%.1f".format(effects.dynamicBassDb)} dB",
                 value = effects.dynamicBassDb,
                 range = 0f..12f,
-                accent = AmberPrimary,
+                accent = palette.primary,
                 onValueChange = { v -> onUpdateEffects { it.copy(dynamicBassDb = (v * 10f).roundToInt() / 10f) } }
             )
             EffectSliderRow(
@@ -238,7 +226,7 @@ fun MixerEffectsScreen(
                 valueText = "${effects.compThresholdDb.roundToInt()} dB",
                 value = effects.compThresholdDb,
                 range = -30f..0f,
-                accent = ElectricCyan,
+                accent = palette.tertiary,
                 enabled = effects.compressorEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(compThresholdDb = v.roundToInt().toFloat()) } }
             )
@@ -247,7 +235,7 @@ fun MixerEffectsScreen(
                 valueText = "${"%.1f".format(effects.compRatio)}:1",
                 value = effects.compRatio,
                 range = 1f..10f,
-                accent = ElectricCyan,
+                accent = palette.tertiary,
                 enabled = effects.compressorEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(compRatio = (v * 10f).roundToInt() / 10f) } }
             )
@@ -256,7 +244,7 @@ fun MixerEffectsScreen(
                 valueText = "${effects.attackMs} ms",
                 value = effects.attackMs.toFloat(),
                 range = 1f..200f,
-                accent = PhosphorGreen,
+                accent = palette.secondary,
                 enabled = effects.compressorEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(attackMs = v.roundToInt()) } }
             )
@@ -265,7 +253,7 @@ fun MixerEffectsScreen(
                 valueText = "${effects.releaseMs} ms",
                 value = effects.releaseMs.toFloat(),
                 range = 20f..800f,
-                accent = PhosphorGreen,
+                accent = palette.secondary,
                 enabled = effects.compressorEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(releaseMs = v.roundToInt()) } }
             )
@@ -276,8 +264,8 @@ fun MixerEffectsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -286,11 +274,11 @@ fun MixerEffectsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("REAL-TIME SPATIAL & REVERB FX", style = MaterialTheme.typography.titleSmall, color = ElectricCyan)
+                Text("REAL-TIME SPATIAL & REVERB FX", style = MaterialTheme.typography.titleSmall, color = palette.tertiary)
                 Switch(
                     checked = effects.reverbEnabled,
                     onCheckedChange = { enabled -> onUpdateEffects { it.copy(reverbEnabled = enabled) } },
-                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianVoid, checkedTrackColor = ElectricCyan),
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.background, checkedTrackColor = palette.tertiary),
                     modifier = Modifier.testTag("reverb_switch")
                 )
             }
@@ -300,7 +288,7 @@ fun MixerEffectsScreen(
                 valueText = "${(effects.reverbMix * 100).roundToInt()}%",
                 value = effects.reverbMix,
                 range = 0f..0.75f,
-                accent = ElectricCyan,
+                accent = palette.tertiary,
                 enabled = effects.reverbEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(reverbMix = v) } }
             )
@@ -309,7 +297,7 @@ fun MixerEffectsScreen(
                 valueText = "${(effects.reverbRoomSize * 100).roundToInt()}%",
                 value = effects.reverbRoomSize,
                 range = 0.1f..0.95f,
-                accent = ElectricCyan,
+                accent = palette.tertiary,
                 enabled = effects.reverbEnabled,
                 onValueChange = { v -> onUpdateEffects { it.copy(reverbRoomSize = v) } }
             )
@@ -318,7 +306,7 @@ fun MixerEffectsScreen(
                 valueText = "${"%.2f".format(effects.stereoWidth)}x",
                 value = effects.stereoWidth,
                 range = 0f..2f,
-                accent = AmberPrimary,
+                accent = palette.primary,
                 onValueChange = { v -> onUpdateEffects { it.copy(stereoWidth = (v * 20f).roundToInt() / 20f) } }
             )
 
@@ -327,14 +315,14 @@ fun MixerEffectsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Loudness Contour", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    Text("ชดเชยย่านเบสอัตโนมัติเมื่อเปิดเสียงเบา", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Loudness Contour", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text("ชดเชยย่านเบสอัตโนมัติเมื่อเปิดเสียงเบา", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
                 Switch(
                     checked = effects.loudnessContour,
                     onCheckedChange = { enabled -> onUpdateEffects { it.copy(loudnessContour = enabled) } },
-                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianVoid, checkedTrackColor = AmberPrimary)
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.background, checkedTrackColor = palette.primary)
                 )
             }
         }
@@ -347,10 +335,11 @@ private fun EffectSliderRow(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    accent: androidx.compose.ui.graphics.Color,
+    accent: Color,
     enabled: Boolean = true,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = LocalDspPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -359,7 +348,7 @@ private fun EffectSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) TextSecondary else TextMuted,
+            color = if (enabled) palette.textSecondary else palette.textMuted,
             modifier = Modifier.width(105.dp)
         )
         Slider(
@@ -373,7 +362,7 @@ private fun EffectSliderRow(
         Text(
             text = valueText,
             style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) accent else TextMuted,
+            color = if (enabled) accent else palette.textMuted,
             modifier = Modifier.width(56.dp)
         )
     }

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,24 +42,13 @@ import com.example.dsp.DspChannel
 import com.example.dsp.FilterSlope
 import com.example.dsp.FilterType
 import com.example.dsp.formatFrequency
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ChannelPairColors
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ConsolePanelElevated
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalDspPalette
 import kotlin.math.ln
 import kotlin.math.pow
 
 /**
- * Crossover tuning module combining a/d/s/ HP/LP Filter Controls (Butterworth, L-R, Bessel, 6..48dB/Oct)
- * with JL Audio TüN 8-Channel Crossover Matrix overview.
+ * 2.1 Crossover tuning module (L / R / SUB) with HPF / LPF, Butterworth / Linkwitz-Riley / Bessel,
+ * 6..48 dB/Oct slopes, and 2.1 matrix overview.
  */
 @Composable
 fun CrossoverScreen(
@@ -76,6 +66,8 @@ fun CrossoverScreen(
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -89,7 +81,7 @@ fun CrossoverScreen(
         ) {
             CrossoverFilterCard(
                 title = "HP Filter (ตัดความถี่ต่ำ)",
-                accent = PhosphorGreen,
+                accent = palette.secondary,
                 freqHz = activeChannel.crossover.hpFreqHz,
                 type = activeChannel.crossover.hpType,
                 slope = activeChannel.crossover.hpSlope,
@@ -100,7 +92,7 @@ fun CrossoverScreen(
             )
             CrossoverFilterCard(
                 title = "LP Filter (ตัดความถี่สูง)",
-                accent = ElectricCyan,
+                accent = palette.tertiary,
                 freqHz = activeChannel.crossover.lpFreqHz,
                 type = activeChannel.crossover.lpType,
                 slope = activeChannel.crossover.lpSlope,
@@ -111,35 +103,37 @@ fun CrossoverScreen(
             )
         }
 
-        // 2. Quick Crossover Presets for Active Channel
+        // 2. Quick 2.1 Crossover Presets
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ToolbarChip(
-                label = "Tweeter (2.5kHz HP)",
-                active = false,
-                onClick = {
-                    onUpdateCrossover(
-                        activeChannel.id,
-                        2500f, FilterType.LINKWITZ_RILEY, FilterSlope.DB_12,
-                        20000f, FilterType.BUTTERWORTH, FilterSlope.OFF
-                    )
-                }
-            )
-            ToolbarChip(
-                label = "Midrange (80-3.5k)",
+                label = "Satellite L/R (80Hz HP)",
                 active = false,
                 onClick = {
                     onUpdateCrossover(
                         activeChannel.id,
                         80f, FilterType.BUTTERWORTH, FilterSlope.DB_18,
-                        3500f, FilterType.LINKWITZ_RILEY, FilterSlope.DB_12
+                        20000f, FilterType.BUTTERWORTH, FilterSlope.OFF
                     )
                 }
             )
             ToolbarChip(
-                label = "Subwoofer (28-80Hz)",
+                label = "Full Range L/R (OFF)",
+                active = false,
+                onClick = {
+                    onUpdateCrossover(
+                        activeChannel.id,
+                        20f, FilterType.BUTTERWORTH, FilterSlope.OFF,
+                        20000f, FilterType.BUTTERWORTH, FilterSlope.OFF
+                    )
+                }
+            )
+            ToolbarChip(
+                label = "Subwoofer .1 (28-80Hz)",
                 active = false,
                 onClick = {
                     onUpdateCrossover(
@@ -151,20 +145,20 @@ fun CrossoverScreen(
             )
         }
 
-        // 3. 8-Channel Crossover Matrix (JL Audio TüN style)
+        // 3. 2.1 Crossover Matrix
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "CROSSOVERS MATRIX (แตะแชนแนลเพื่อปรับแต่ง)",
+                text = "2.1 CROSSOVER MATRIX (L / R / SUB)",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
 
             Row(
@@ -173,22 +167,22 @@ fun CrossoverScreen(
                     .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("CH", style = MaterialTheme.typography.labelSmall, color = TextMuted, modifier = Modifier.width(68.dp))
-                Text("High-Pass Filter", style = MaterialTheme.typography.labelSmall, color = PhosphorGreen, modifier = Modifier.weight(1f))
-                Text("Low-Pass Filter", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, modifier = Modifier.weight(1f))
+                Text("CH", style = MaterialTheme.typography.labelSmall, color = palette.textMuted, modifier = Modifier.width(84.dp))
+                Text("High-Pass Filter", style = MaterialTheme.typography.labelSmall, color = palette.secondary, modifier = Modifier.weight(1f))
+                Text("Low-Pass Filter", style = MaterialTheme.typography.labelSmall, color = palette.tertiary, modifier = Modifier.weight(1f))
             }
 
             allChannels.forEach { ch ->
                 val isSel = ch.id == activeChannel.id
-                val pairColor = ChannelPairColors[ch.pairIndex]
+                val chColor = palette.channelColors.getOrElse(ch.id) { palette.primary }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(7.dp))
-                        .background(if (isSel) ConsolePanelElevated else ObsidianVoid)
-                        .border(1.dp, if (isSel) pairColor else ConsoleBorder, RoundedCornerShape(7.dp))
+                        .background(if (isSel) palette.panelElevated else palette.background)
+                        .border(1.dp, if (isSel) chColor else palette.border, RoundedCornerShape(7.dp))
                         .clickable { onSelectChannel(ch.id) }
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .padding(horizontal = 8.dp, vertical = 9.dp)
                         .testTag("xover_row_${ch.code}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -196,22 +190,22 @@ fun CrossoverScreen(
                     Text(
                         text = "${ch.code} ${ch.shortName}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isSel) pairColor else TextPrimary,
+                        color = if (isSel) chColor else palette.textPrimary,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(68.dp)
+                        modifier = Modifier.width(84.dp)
                     )
                     Text(
                         text = if (ch.crossover.hpSlope == FilterSlope.OFF) "OFF"
                         else "${formatFrequency(ch.crossover.hpFreqHz)}Hz • ${ch.crossover.hpSlope.label} ${ch.crossover.hpType.shortName}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (ch.crossover.hpSlope == FilterSlope.OFF) TextMuted else PhosphorGreen,
+                        color = if (ch.crossover.hpSlope == FilterSlope.OFF) palette.textMuted else palette.secondary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = if (ch.crossover.lpSlope == FilterSlope.OFF) "OFF"
                         else "${formatFrequency(ch.crossover.lpFreqHz)}Hz • ${ch.crossover.lpSlope.label} ${ch.crossover.lpType.shortName}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (ch.crossover.lpSlope == FilterSlope.OFF) TextMuted else ElectricCyan,
+                        color = if (ch.crossover.lpSlope == FilterSlope.OFF) palette.textMuted else palette.tertiary,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -232,6 +226,7 @@ private fun CrossoverFilterCard(
     onSlopeChange: (FilterSlope) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
     var showTypeMenu by remember { mutableStateOf(false) }
     var showSlopeMenu by remember { mutableStateOf(false) }
     val freqNorm = (ln(freqHz.coerceIn(16f, 20000f) / 16.0) / ln(20000.0 / 16.0)).toFloat()
@@ -239,30 +234,29 @@ private fun CrossoverFilterCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(ConsolePanel)
-            .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+            .background(palette.panel)
+            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(text = title, style = MaterialTheme.typography.titleSmall, color = accent)
 
-        // Frequency display + stepper
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = { onFreqChange((freqHz * 0.92f).coerceAtLeast(16f)) }) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease crossover frequency", tint = TextPrimary)
+                Icon(Icons.Default.Remove, contentDescription = "Decrease crossover frequency", tint = palette.textPrimary)
             }
             Text(
                 text = "${formatFrequency(freqHz)} Hz",
                 style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
             IconButton(onClick = { onFreqChange((freqHz * 1.08f).coerceAtMost(20000f)) }) {
-                Icon(Icons.Default.Add, contentDescription = "Increase crossover frequency", tint = TextPrimary)
+                Icon(Icons.Default.Add, contentDescription = "Increase crossover frequency", tint = palette.textPrimary)
             }
         }
 
@@ -275,21 +269,20 @@ private fun CrossoverFilterCard(
             colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
         )
 
-        // Filter Type Dropdown (Butterworth / Linkwitz-Riley / Bessel)
         Box {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(7.dp))
-                    .background(ObsidianVoid)
-                    .border(1.dp, ConsoleBorder, RoundedCornerShape(7.dp))
+                    .background(palette.background)
+                    .border(1.dp, palette.border, RoundedCornerShape(7.dp))
                     .clickable { showTypeMenu = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Type: ${type.displayName}", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select filter type", tint = TextSecondary)
+                Text("Type: ${type.displayName}", style = MaterialTheme.typography.labelSmall, color = palette.textPrimary)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select filter type", tint = palette.textSecondary)
             }
             DropdownMenu(expanded = showTypeMenu, onDismissRequest = { showTypeMenu = false }) {
                 FilterType.entries.forEach { t ->
@@ -304,14 +297,13 @@ private fun CrossoverFilterCard(
             }
         }
 
-        // Slope Dropdown (OFF, 6dB/Oct .. 48dB/Oct matching a/d/s/ screenshot)
         Box {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(7.dp))
-                    .background(ObsidianVoid)
-                    .border(1.dp, ConsoleBorder, RoundedCornerShape(7.dp))
+                    .background(palette.background)
+                    .border(1.dp, palette.border, RoundedCornerShape(7.dp))
                     .clickable { showSlopeMenu = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -320,10 +312,10 @@ private fun CrossoverFilterCard(
                 Text(
                     text = "Slope: ${slope.label}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (slope == FilterSlope.OFF) TextMuted else accent,
+                    color = if (slope == FilterSlope.OFF) palette.textMuted else accent,
                     fontWeight = FontWeight.Bold
                 )
-                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select filter slope", tint = TextSecondary)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select filter slope", tint = palette.textSecondary)
             }
             DropdownMenu(expanded = showSlopeMenu, onDismissRequest = { showSlopeMenu = false }) {
                 FilterSlope.entries.forEach { s ->

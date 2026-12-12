@@ -16,6 +16,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.dsp.DspConfiguration
@@ -38,14 +40,15 @@ import java.util.UUID
 enum class BtTransportType(val label: String) {
     CLASSIC_SPP("Classic SPP"),
     BLE_GATT("BLE GATT"),
+    STANDARD_AUDIO("BT Audio (A2DP)"),
     LOOPBACK_TEST("Loopback Test")
 }
 
 enum class BtConnectionState(val label: String) {
     DISCONNECTED("ยังไม่เชื่อมต่อ"),
-    SCANNING("กำลังค้นหาอุปกรณ์ Jile..."),
+    SCANNING("กำลังค้นหาอุปกรณ์..."),
     CONNECTING("กำลังเชื่อมต่อ..."),
-    CONNECTED("เชื่อมต่อ Jile DSP แล้ว"),
+    CONNECTED("เชื่อมต่อแล้ว"),
     ERROR("เชื่อมต่อไม่สำเร็จ")
 }
 
@@ -60,7 +63,7 @@ data class DiscoveredBtDevice(
 
 data class BtLogEntry(
     val timestamp: String,
-    val direction: String, // "TX", "RX", "SYS"
+    val direction: String,
     val message: String
 )
 
@@ -69,6 +72,7 @@ data class BluetoothUiState(
     val transportType: BtTransportType = BtTransportType.CLASSIC_SPP,
     val connectedDeviceName: String? = null,
     val connectedDeviceAddress: String? = null,
+    val activeAudioBtDeviceName: String? = null, // Standard Bluetooth A2DP audio device
     val isBluetoothEnabled: Boolean = false,
     val hasPermissions: Boolean = false,
     val isScanning: Boolean = false,
@@ -81,25 +85,26 @@ data class BluetoothUiState(
 )
 
 /**
- * Manages real Android Bluetooth Classic (RFCOMM SPP) and BLE GATT communication
- * with Jile Car Audio DSP hardware units, plus an explicit Loopback Test mode for protocol verification.
+ * Dual-mode Bluetooth Manager supporting:
+ * 1) Standard Bluetooth Audio (A2DP) detection & playback routing for speakers / car headunits
+ * 2) Jile Car Audio DSP hardware data link (Classic RFCOMM SPP & BLE GATT + Loopback Test)
  */
 class JileBluetoothManager(private val context: Context) {
 
     companion object {
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-        // Common BLE UART / Transparent serial service UUIDs used by car audio DSP BLE modules
         private val KNOWN_WRITE_CHAR_UUIDS = setOf(
-            UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"), // Nordic UART RX
-            UUID.fromString("0000FFE1-0000-1000-8000-00805F9B34FB"), // HM-10 / JDY / Telink
-            UUID.fromString("0000FFF2-0000-1000-8000-00805F9B34FB"), // Generic DSP GATT
-            UUID.fromString("49535343-8841-43F4-A8D4-ECBE34729BB3")  // Microchip ISSC
+            UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"),
+            UUID.fromString("0000FFE1-0000-1000-8000-00805F9B34FB"),
+            UUID.fromString("0000FFF2-0000-1000-8000-00805F9B34FB"),
+            UUID.fromString("49535343-8841-43F4-A8D4-ECBE34729BB3")
         )
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val btAdapter: BluetoothAdapter? = btManager?.adapter
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val _uiState = MutableStateFlow(BluetoothUiState())
     val uiState: StateFlow<BluetoothUiState> = _uiState.asStateFlow()
@@ -109,6 +114,7 @@ class JileBluetoothManager(private val context: Context) {
     private var sppIn: InputStream? = null
     private var bleGatt: BluetoothGatt? = null
     private var bleWriteChar: BluetoothGattCharacteristic? = null
+    private var a2dpProxy: BluetoothProfile? = null
     private var discoveryRegistered = false
 
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -128,7 +134,7 @@ class JileBluetoothManager(private val context: Context) {
                     if (device != null && hasBtConnectPermission()) {
                         addOrUpdateDevice(
                             DiscoveredBtDevice(
-                                name = device.name ?: "Unknown BT Device",
+                                name = device.name ?: "Bluetooth Audio Device",
                                 address = device.address,
                                 rssi = if (rssi == Short.MIN_VALUE.toInt()) null else rssi,
                                 isPaired = device.bondState == BluetoothDevice.BOND_BONDED,
@@ -166,6 +172,48 @@ class JileBluetoothManager(private val context: Context) {
 
     init {
         refreshStatus()
+        bindA2dpProfileMonitor()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun bindA2dpProfileMonitor() {
+        val adapter = btAdapter ?: return
+        runCatching {
+            adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    a2dpProxy = proxy
+                    refreshStandardBtAudioDevice()
+                }
+                override fun onServiceDisconnected(profile: Int) {
+                    a2dpProxy = null
+                    refreshStandardBtAudioDevice()
+                }
+            }, BluetoothProfile.A2DP)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun refreshStandardBtAudioDevice() {
+        var activeName: String? = null
+        // Check AudioManager output devices (works even without BT_CONNECT on some paths)
+        runCatching {
+            val outs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+            val btOut = outs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            }
+            if (btOut != null) {
+                activeName = btOut.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth A2DP Speaker"
+            }
+        }
+        // Fallback to A2DP proxy connected devices
+        if (activeName == null && hasBtConnectPermission()) {
+            runCatching {
+                val dev = a2dpProxy?.connectedDevices?.firstOrNull()
+                if (dev != null) activeName = dev.name ?: dev.address
+            }
+        }
+        _uiState.value = _uiState.value.copy(activeAudioBtDeviceName = activeName)
     }
 
     fun refreshStatus() {
@@ -175,6 +223,7 @@ class JileBluetoothManager(private val context: Context) {
             hasPermissions = hasPerm,
             isBluetoothEnabled = enabled
         )
+        refreshStandardBtAudioDevice()
         if (hasPerm && enabled) {
             loadPairedDevices()
         }
@@ -249,7 +298,7 @@ class JileBluetoothManager(private val context: Context) {
             },
             lastError = null
         )
-        appendLog("SYS", "เริ่มสแกนหา Jile DSP (Classic SPP & BLE)...")
+        appendLog("SYS", "เริ่มสแกนหาบลูทูธทั่วไป & Jile DSP (Classic SPP / BLE)...")
 
         if (!discoveryRegistered) {
             val filter = IntentFilter().apply {
@@ -342,7 +391,6 @@ class JileBluetoothManager(private val context: Context) {
                 appendLog("SYS", "เชื่อมต่อ Classic SPP สำเร็จ: $label")
                 sendPacket(JileProtocol.handshakePacket(), "Handshake JILE")
 
-                // Start RX listener
                 val buf = ByteArray(256)
                 while (sppSocket?.isConnected == true) {
                     val read = sppIn?.read(buf) ?: -1
@@ -353,12 +401,26 @@ class JileBluetoothManager(private val context: Context) {
                     } else if (read < 0) break
                 }
             } catch (e: IOException) {
-                appendLog("SYS", "SPP เชื่อมต่อล้มเหลว: ${e.message}")
-                _uiState.value = _uiState.value.copy(
-                    connectionState = BtConnectionState.ERROR,
-                    lastError = "ไม่สามารถเปิดช่องสัญญาณ SPP กับ $label ได้ (${e.localizedMessage})"
-                )
-                disconnectInternal()
+                refreshStandardBtAudioDevice()
+                val a2dpName = _uiState.value.activeAudioBtDeviceName
+                if (a2dpName != null && a2dpName.equals(label, ignoreCase = true)) {
+                    // Device is a standard Bluetooth audio speaker (no SPP serial data channel)
+                    _uiState.value = _uiState.value.copy(
+                        connectionState = BtConnectionState.CONNECTED,
+                        transportType = BtTransportType.STANDARD_AUDIO,
+                        connectedDeviceName = label,
+                        connectedDeviceAddress = device.address,
+                        lastError = null
+                    )
+                    appendLog("SYS", "เชื่อมต่อโหมดบลูทูธเสียงทั่วไป (A2DP): $label")
+                } else {
+                    appendLog("SYS", "SPP เชื่อมต่อล้มเหลว: ${e.message}")
+                    _uiState.value = _uiState.value.copy(
+                        connectionState = BtConnectionState.ERROR,
+                        lastError = "ไม่สามารถเปิดช่อง SPP กับ $label (หากเป็นลำโพงบลูทูธทั่วไป ให้เชื่อมต่อผ่านตั้งค่าบลูทูธของมือถือแล้วเล่นเสียงผ่านแอปได้ทันที)"
+                    )
+                    disconnectInternal()
+                }
             }
         }
     }
@@ -417,20 +479,16 @@ class JileBluetoothManager(private val context: Context) {
         })
     }
 
-    /**
-     * Enables explicit Loopback Protocol Test Mode when physical Jile DSP hardware is unavailable
-     * (e.g., testing packet frames in the studio or emulator).
-     */
     fun startLoopbackTestMode() {
         disconnectInternal()
         _uiState.value = _uiState.value.copy(
             connectionState = BtConnectionState.CONNECTED,
             transportType = BtTransportType.LOOPBACK_TEST,
-            connectedDeviceName = "Jile DSP Protocol Loopback (Test)",
+            connectedDeviceName = "Jile DSP Loopback (Test)",
             connectedDeviceAddress = "LOCAL:LOOPBACK",
             lastError = null
         )
-        appendLog("SYS", "เปิดโหมดทดสอบโปรโตคอล Jile DSP Loopback (สำหรับทดสอบแพ็กเก็ต)")
+        appendLog("SYS", "เปิดโหมดทดสอบโปรโตคอล Jile DSP 2.1 Loopback")
         sendPacket(JileProtocol.handshakePacket(), "Handshake Loopback")
     }
 
@@ -441,7 +499,7 @@ class JileBluetoothManager(private val context: Context) {
             connectedDeviceName = null,
             connectedDeviceAddress = null
         )
-        appendLog("SYS", "ตัดการเชื่อมต่อ Jile DSP แล้ว")
+        appendLog("SYS", "ตัดการเชื่อมต่อบลูทูธข้อมูลแล้ว")
     }
 
     fun setAutoSync(enabled: Boolean) {
@@ -450,9 +508,13 @@ class JileBluetoothManager(private val context: Context) {
 
     fun sendFullSync(config: DspConfiguration) {
         if (_uiState.value.connectionState != BtConnectionState.CONNECTED) return
+        if (_uiState.value.transportType == BtTransportType.STANDARD_AUDIO) {
+            appendLog("SYS", "ส่งเสียง 2.1 DSP ออกลำโพง BT Audio เรียลไทม์ (ไม่มีช่องข้อมูล Jile SPP)")
+            return
+        }
         scope.launch {
             val packets = JileProtocol.buildFullSyncPackets(config)
-            appendLog("SYS", "ส่งข้อมูลจูนทั้งหมด (${packets.size} แพ็กเก็ต) ไปยัง Jile DSP...")
+            appendLog("SYS", "ส่งข้อมูลจูน 2.1 (${packets.size} แพ็กเก็ต) ไปยัง Jile DSP...")
             packets.forEach { pkt ->
                 sendPacketInternal(pkt, null)
                 delay(8)
@@ -463,6 +525,7 @@ class JileBluetoothManager(private val context: Context) {
 
     fun sendPacket(packet: ByteArray, label: String? = null) {
         if (_uiState.value.connectionState != BtConnectionState.CONNECTED) return
+        if (_uiState.value.transportType == BtTransportType.STANDARD_AUDIO) return
         scope.launch {
             sendPacketInternal(packet, label)
         }
@@ -495,6 +558,7 @@ class JileBluetoothManager(private val context: Context) {
                     }
                 }
             }
+            BtTransportType.STANDARD_AUDIO -> return
             BtTransportType.LOOPBACK_TEST -> {
                 val valid = JileProtocol.verifyPacket(packet)
                 if (valid) {
@@ -547,6 +611,10 @@ class JileBluetoothManager(private val context: Context) {
     fun release() {
         stopScan()
         disconnectInternal()
+        if (a2dpProxy != null) {
+            runCatching { btAdapter?.closeProfileProxy(BluetoothProfile.A2DP, a2dpProxy) }
+            a2dpProxy = null
+        }
         if (discoveryRegistered) {
             runCatching { context.unregisterReceiver(classicDiscoveryReceiver) }
             discoveryRegistered = false

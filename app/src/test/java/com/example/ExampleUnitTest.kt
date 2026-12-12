@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.bluetooth.JileProtocol
+import com.example.dsp.AudioSource
 import com.example.dsp.BiquadMath
 import com.example.dsp.BiquadState
 import com.example.dsp.ChannelDelayConfig
@@ -8,12 +9,37 @@ import com.example.dsp.DspConfiguration
 import com.example.dsp.EqBand
 import com.example.dsp.FilterSlope
 import com.example.dsp.FilterType
+import com.example.dsp.RtaSmoothing
+import com.example.dsp.SpectrumSource
+import com.example.ui.theme.DspThemeId
+import com.example.ui.theme.paletteForTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
+
+    @Test
+    fun `default configuration uses 2_1 channel topology and live spectrum modes`() {
+        val cfg = DspConfiguration()
+        assertEquals(3, cfg.channels.size)
+        assertEquals(listOf("L", "R", "SUB"), cfg.channels.map { it.code })
+        assertTrue(cfg.linkLR)
+        assertEquals(AudioSource.BT_AUDIO, cfg.effects.inputSource)
+        assertFalse(AudioSource.entries.any { it.name == "BUILT_IN_GROOVE" || it.name == "AUDIO_FILE" })
+        assertEquals(listOf(SpectrumSource.DEVICE_MUSIC, SpectrumSource.MICROPHONE), SpectrumSource.entries)
+        assertEquals(3, RtaSmoothing.entries.size)
+    }
+
+    @Test
+    fun `five curated themes resolve valid palettes`() {
+        assertEquals(5, DspThemeId.entries.size)
+        DspThemeId.entries.forEach { themeId ->
+            val p = paletteForTheme(themeId)
+            assertEquals(3, p.channelColors.size)
+        }
+    }
 
     @Test
     fun `biquad peaking EQ boosts target frequency accurately`() {
@@ -57,12 +83,11 @@ class ExampleUnitTest {
     @Test
     fun `time alignment distance converts to ms accurately`() {
         val delay = ChannelDelayConfig(distanceCm = 171.5f, additionalDelayMs = 1.0f)
-        // 171.5 / 34.3 = 5.0 ms + 1.0 ms = 6.0 ms
         assertEquals(6.0f, delay.totalDelayMs, 0.02f)
     }
 
     @Test
-    fun `jile bluetooth protocol frames verify checksum correctly`() {
+    fun `jile bluetooth protocol frames verify checksum correctly for 2_1`() {
         val pkt = JileProtocol.peqBandPacket(
             channelId = 2,
             band = EqBand(index = 3, freqHz = 630f, q = 2.5f, gainDb = -4.5f, enabled = true)

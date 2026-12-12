@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,18 +17,19 @@ import com.example.data.PresetRepository
 import com.example.data.PresetShareHelper
 import com.example.dsp.AudioSource
 import com.example.dsp.AudioTelemetry
-import com.example.dsp.ChannelGroupMode
 import com.example.dsp.DelayUnit
 import com.example.dsp.DspChannel
 import com.example.dsp.DspConfiguration
-import com.example.dsp.EqBand
 import com.example.dsp.EqFilterShape
 import com.example.dsp.EqMode
 import com.example.dsp.FilterSlope
 import com.example.dsp.FilterType
 import com.example.dsp.MasterEffects
 import com.example.dsp.RealTimeDspEngine
+import com.example.dsp.RtaSmoothing
+import com.example.dsp.SpectrumSource
 import com.example.dsp.defaultEqBands
+import com.example.ui.theme.DspThemeId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,26 +39,46 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class DspSection(val titleTh: String, val shortLabel: String) {
-    EQ("พาราเมตริก EQ 10 แบนด์", "EQ"),
-    CROSSOVER("ครอสโอเวอร์ HP/LP", "X-Over"),
-    DELAY("ไทม์อะไลเมนต์ & เฟส", "Delay"),
-    MIXER_FX("มิกเซอร์ & เอฟเฟกต์", "FX/Mix"),
+    EQ("EQ 10 แบนด์", "EQ"),
+    CROSSOVER("ครอสโอเวอร์ 2.1", "X-Over"),
+    DELAY("ดีเลย์ & เฟส 2.1", "Delay"),
+    MIXER_FX("เอาต์พุต 2.1 & FX", "FX/2.1"),
+    SETTINGS("ตั้งค่า & ธีม", "ตั้งค่า"),
     PRESETS("บันทึก & แชร์ค่าจูน", "Presets"),
-    BLUETOOTH("บลูทูธ Jile DSP", "Jile BT"),
+    BLUETOOTH("บลูทูธ (ปรกติ & Jile)", "Bluetooth"),
     GUIDE("คู่มือการใช้งาน", "คู่มือ")
 }
 
 class DspViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val prefs = application.getSharedPreferences("jile_dsp_prefs", Context.MODE_PRIVATE)
     private val db = AppDatabase.getInstance(application)
     private val presetRepo = PresetRepository(db.presetDao())
     val dspEngine = RealTimeDspEngine(application)
     val btManager = JileBluetoothManager(application)
 
+    private val _themeId = MutableStateFlow(loadSavedTheme())
+    val themeId: StateFlow<DspThemeId> = _themeId.asStateFlow()
+
+    private val _showRta = MutableStateFlow(prefs.getBoolean("show_rta", true))
+    val showRta: StateFlow<Boolean> = _showRta.asStateFlow()
+
+    private val _spectrumSource = MutableStateFlow(loadSavedSpectrumSource())
+    val spectrumSource: StateFlow<SpectrumSource> = _spectrumSource.asStateFlow()
+
+    private val _rtaGainDb = MutableStateFlow(prefs.getFloat("rta_gain_db", 6f))
+    val rtaGainDb: StateFlow<Float> = _rtaGainDb.asStateFlow()
+
+    private val _rtaSmoothing = MutableStateFlow(loadSavedRtaSmoothing())
+    val rtaSmoothing: StateFlow<RtaSmoothing> = _rtaSmoothing.asStateFlow()
+
+    private val _rtaDspWeighted = MutableStateFlow(prefs.getBoolean("rta_dsp_weighted", true))
+    val rtaDspWeighted: StateFlow<Boolean> = _rtaDspWeighted.asStateFlow()
+
     private val _config = MutableStateFlow(DspConfiguration())
     val config: StateFlow<DspConfiguration> = _config.asStateFlow()
 
-    private val _selectedChannelId = MutableStateFlow(0)
+    private val _selectedChannelId = MutableStateFlow(0) // 0=L, 1=R, 2=SUB
     val selectedChannelId: StateFlow<Int> = _selectedChannelId.asStateFlow()
 
     private val _selectedBandIndex = MutableStateFlow(0)
@@ -82,8 +104,75 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         dspEngine.updateConfiguration(_config.value, _selectedChannelId.value, _soloAudition.value)
+        dspEngine.updateRtaSettings(
+            enabled = _showRta.value,
+            source = _spectrumSource.value,
+            gainDb = _rtaGainDb.value,
+            smoothing = _rtaSmoothing.value,
+            dspWeighted = _rtaDspWeighted.value
+        )
         viewModelScope.launch {
             presetRepo.ensureFactoryPresetsSeeded()
+        }
+    }
+
+    private fun loadSavedTheme(): DspThemeId {
+        val raw = prefs.getString("theme_id", DspThemeId.OBSIDIAN_AMBER.name)
+        return runCatching { DspThemeId.valueOf(raw ?: "") }.getOrDefault(DspThemeId.OBSIDIAN_AMBER)
+    }
+
+    private fun loadSavedSpectrumSource(): SpectrumSource {
+        val raw = prefs.getString("spectrum_source", SpectrumSource.DEVICE_MUSIC.name)
+        return runCatching { SpectrumSource.valueOf(raw ?: "") }.getOrDefault(SpectrumSource.DEVICE_MUSIC)
+    }
+
+    private fun loadSavedRtaSmoothing(): RtaSmoothing {
+        val raw = prefs.getString("rta_smoothing", RtaSmoothing.MEDIUM.name)
+        return runCatching { RtaSmoothing.valueOf(raw ?: "") }.getOrDefault(RtaSmoothing.MEDIUM)
+    }
+
+    fun selectTheme(id: DspThemeId) {
+        _themeId.value = id
+        prefs.edit().putString("theme_id", id.name).apply()
+        showStatus("เปลี่ยนธีมเป็น ${id.titleTh} แล้ว")
+    }
+
+    fun setShowRta(show: Boolean) {
+        _showRta.value = show
+        prefs.edit().putBoolean("show_rta", show).apply()
+        dspEngine.updateRtaSettings(enabled = show)
+    }
+
+    fun setSpectrumSource(source: SpectrumSource) {
+        _spectrumSource.value = source
+        prefs.edit().putString("spectrum_source", source.name).apply()
+        dspEngine.updateRtaSettings(source = source)
+        showStatus("สลับสเปคตรัมเป็น: ${source.label}")
+    }
+
+    fun setRtaGainDb(gainDb: Float) {
+        val clamped = gainDb.coerceIn(-12f, 24f)
+        _rtaGainDb.value = clamped
+        prefs.edit().putFloat("rta_gain_db", clamped).apply()
+        dspEngine.updateRtaSettings(gainDb = clamped)
+    }
+
+    fun setRtaSmoothing(smoothing: RtaSmoothing) {
+        _rtaSmoothing.value = smoothing
+        prefs.edit().putString("rta_smoothing", smoothing.name).apply()
+        dspEngine.updateRtaSettings(smoothing = smoothing)
+    }
+
+    fun setRtaDspWeighted(weighted: Boolean) {
+        _rtaDspWeighted.value = weighted
+        prefs.edit().putBoolean("rta_dsp_weighted", weighted).apply()
+        dspEngine.updateRtaSettings(dspWeighted = weighted)
+    }
+
+    fun onAudioPermissionResult() {
+        dspEngine.refreshPermissionAndStartIfEnabled()
+        if (dspEngine.hasRecordAudioPermission()) {
+            showStatus("อนุญาตสิทธิ์เสียงแล้ว กำลังอ่านสเปคตรัมเรียลไทม์")
         }
     }
 
@@ -100,7 +189,7 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectChannel(channelId: Int) {
-        _selectedChannelId.value = channelId.coerceIn(0, 7)
+        _selectedChannelId.value = channelId.coerceIn(0, 2)
         dspEngine.updateConfiguration(_config.value, _selectedChannelId.value, _soloAudition.value)
     }
 
@@ -113,47 +202,21 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         dspEngine.updateConfiguration(_config.value, _selectedChannelId.value, _soloAudition.value)
     }
 
-    fun togglePairLink(pairIndex: Int) {
-        val current = _config.value.linkedPairs
-        val next = if (pairIndex in current) current - pairIndex else current + pairIndex
-        _config.value = _config.value.copy(linkedPairs = next)
+    fun toggleLinkLR() {
+        _config.value = _config.value.copy(linkLR = !_config.value.linkLR)
     }
 
-    fun setGroupMode(group: ChannelGroupMode) {
-        val next = if (_config.value.activeGroup == group) ChannelGroupMode.NONE else group
-        _config.value = _config.value.copy(activeGroup = next)
-    }
-
-    /**
-     * Resolves which channel IDs should be updated together based on Grouping or Pair Linking.
-     */
-    private fun resolvedTargetIds(primaryId: Int, includeGrouping: Boolean = true): Set<Int> {
-        val cfg = _config.value
-        if (includeGrouping) {
-            when (cfg.activeGroup) {
-                ChannelGroupMode.FRONT -> if (primaryId in 0..3) return setOf(0, 1, 2, 3)
-                ChannelGroupMode.REAR -> if (primaryId in 4..5) return setOf(4, 5)
-                ChannelGroupMode.BASS -> if (primaryId in 6..7) return setOf(6, 7)
-                ChannelGroupMode.ALL -> return (0..7).toSet()
-                ChannelGroupMode.NONE -> Unit
-            }
-        }
-        val ch = cfg.channels.getOrNull(primaryId) ?: return setOf(primaryId)
-        if (ch.pairIndex in cfg.linkedPairs) {
-            val base = ch.pairIndex * 2
-            return setOf(base, base + 1).filter { it in cfg.channels.indices }.toSet()
-        }
-        return setOf(primaryId)
+    private fun resolvedTargetIds(primaryId: Int): Set<Int> {
+        return if (_config.value.linkLR && primaryId in 0..1) setOf(0, 1) else setOf(primaryId)
     }
 
     private fun applyChannelMutation(
         primaryId: Int = _selectedChannelId.value,
-        includeGrouping: Boolean = true,
         syncPacketBuilder: ((DspChannel) -> ByteArray)? = null,
         syncLabel: String? = null,
         transform: (DspChannel) -> DspChannel
     ) {
-        val targets = resolvedTargetIds(primaryId, includeGrouping)
+        val targets = resolvedTargetIds(primaryId)
         val updatedChannels = _config.value.channels.map { ch ->
             if (ch.id in targets) transform(ch) else ch
         }
@@ -216,7 +279,7 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         if (btManager.uiState.value.connectionState == BtConnectionState.CONNECTED) {
             btManager.sendFullSync(_config.value)
         }
-        showStatus("รีเซ็ต EQ แชนแนลเรียบร้อยแล้ว")
+        showStatus("รีเซ็ต EQ เรียบร้อยแล้ว")
     }
 
     fun setAllBandsEnabled(enabled: Boolean) {
@@ -235,7 +298,7 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         showStatus("จัดเรียงแบนด์ EQ ตามความถี่แล้ว")
     }
 
-    // --- Crossover Controls ---
+    // --- 2.1 Crossover Controls ---
 
     fun updateCrossover(
         channelId: Int = _selectedChannelId.value,
@@ -265,7 +328,7 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Time Alignment & Polarity ---
+    // --- 2.1 Time Alignment & Polarity ---
 
     fun setDelayUnit(unit: DelayUnit) {
         _config.value = _config.value.copy(delayUnit = unit)
@@ -277,7 +340,6 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         additionalDelayMs: Float? = null,
         phaseInverted: Boolean? = null
     ) {
-        // Delay is independent per physical speaker position (do not mirror L/R distances)
         val updatedChannels = _config.value.channels.map { ch ->
             if (ch.id == channelId) {
                 val d = ch.delay
@@ -297,16 +359,11 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
             btManager.uiState.value.connectionState == BtConnectionState.CONNECTED
         ) {
             updatedChannels.getOrNull(channelId)?.let { ch ->
-                btManager.sendPacket(JileProtocol.delayPhasePacket(ch.id, ch.delay), "Delay Ch ${ch.code}")
+                btManager.sendPacket(JileProtocol.delayPhasePacket(ch.id, ch.delay), "Delay ${ch.code}")
             }
         }
     }
 
-    /**
-     * Standard Car Audio Time Alignment calculator:
-     * Finds the farthest speaker distance and adds additional delay to closer speakers
-     * so all sound waves arrive simultaneously at the driver's listening position.
-     */
     fun autoCalculateTimeAlignmentFromDistances() {
         val channels = _config.value.channels
         val maxDist = channels.maxOfOrNull { it.delay.distanceCm } ?: 0f
@@ -326,17 +383,16 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
                 btManager.sendPacket(JileProtocol.delayPhasePacket(ch.id, ch.delay), "Auto TA ${ch.code}")
             }
         }
-        showStatus("คำนวณ Time Alignment ให้เสียงมาถึงตำแหน่งคนขับพร้อมกันแล้ว")
+        showStatus("คำนวณ Time Alignment 2.1 (L / R / SUB) เรียบร้อยแล้ว")
     }
 
-    // --- Channel Output Mixer & Master Effects ---
+    // --- 2.1 Channel Outputs & Master Effects ---
 
     fun updateChannelOutput(channelId: Int, levelDb: Float? = null, muted: Boolean? = null) {
         applyChannelMutation(
             primaryId = channelId,
-            includeGrouping = true,
             syncPacketBuilder = { ch -> JileProtocol.channelOutputPacket(ch) },
-            syncLabel = "Out Ch"
+            syncLabel = "Out 2.1"
         ) { ch ->
             ch.copy(
                 levelDb = (levelDb ?: ch.levelDb).coerceIn(-60f, 6f),
@@ -358,28 +414,9 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Real-Time Audio Player ---
-
-    fun toggleAudioPlayback() {
-        dspEngine.togglePlayback()
-    }
-
     fun selectAudioSource(source: AudioSource) {
         updateMasterEffects { it.copy(inputSource = source) }
-        if (source.isInternalPlayback && !telemetry.value.isPlaying) {
-            dspEngine.start()
-        }
-    }
-
-    fun loadLocalAudioFile(uri: Uri) {
-        viewModelScope.launch {
-            dspEngine.loadAudioFile(uri).onSuccess { name ->
-                updateMasterEffects { it.copy(inputSource = AudioSource.AUDIO_FILE) }
-                showStatus("โหลดไฟล์เสียง: $name")
-            }.onFailure { err ->
-                showStatus("ไม่สามารถอ่านไฟล์เสียงได้: ${err.localizedMessage}")
-            }
-        }
+        showStatus("เปลี่ยนอินพุต Jile DSP เป็น ${source.label}")
     }
 
     // --- Presets Save, Load, Share & Import ---
@@ -410,16 +447,14 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
             )
             _config.value = _config.value.copy(
                 presetId = savedId,
-                presetName = name.trim().ifEmpty { "My DSP Setup" }
+                presetName = name.trim().ifEmpty { "My 2.1 Setup" }
             )
             showStatus("บันทึกการตั้งค่า \"${_config.value.presetName}\" เรียบร้อย")
         }
     }
 
     fun togglePinPreset(entity: PresetEntity) {
-        viewModelScope.launch {
-            presetRepo.togglePin(entity.id, !entity.isPinned)
-        }
+        viewModelScope.launch { presetRepo.togglePin(entity.id, !entity.isPinned) }
     }
 
     fun deletePreset(entity: PresetEntity) {
@@ -472,19 +507,21 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Bluetooth Jile Actions ---
+    // --- Dual Bluetooth Actions ---
 
     fun onBluetoothPermissionsResult() = btManager.refreshStatus()
+    fun refreshStandardBtAudio() = btManager.refreshStandardBtAudioDevice()
     fun startBtScan() = btManager.startScan()
     fun stopBtScan() = btManager.stopScan()
     fun connectBtDevice(device: DiscoveredBtDevice) = btManager.connectDevice(device)
     fun startBtLoopbackTest() = btManager.startLoopbackTestMode()
     fun disconnectBt() = btManager.disconnect()
     fun setBtAutoSync(enabled: Boolean) = btManager.setAutoSync(enabled)
+
     fun syncAllToJileDsp() {
         if (btManager.uiState.value.connectionState == BtConnectionState.CONNECTED) {
             btManager.sendFullSync(_config.value)
-            showStatus("กำลังซิงค์พารามิเตอร์ทั้งหมดไปยัง Jile DSP")
+            showStatus("กำลังซิงค์พารามิเตอร์ 2.1 ไปยัง Jile DSP")
         } else {
             showStatus("กรุณาเชื่อมต่อบลูทูธ Jile DSP ก่อนซิงค์")
         }

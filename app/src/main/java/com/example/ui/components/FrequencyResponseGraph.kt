@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,18 +43,8 @@ import com.example.dsp.BiquadMath
 import com.example.dsp.DspChannel
 import com.example.dsp.FilterSlope
 import com.example.dsp.formatFrequency
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.PhosphorGridGreen
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.LocalDspPalette
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
@@ -67,8 +56,7 @@ private const val MIN_DB = -24f
 private const val MAX_DB = 18f
 
 /**
- * Interactive log-frequency response & live 32-band RTA spectrum graph.
- * Supports dragging PEQ nodes (1..10) directly on the curve to adjust frequency and gain.
+ * Interactive log-frequency response & live 32-band RTA spectrum graph styled with LocalDspPalette.
  */
 @Composable
 fun FrequencyResponseGraph(
@@ -81,6 +69,7 @@ fun FrequencyResponseGraph(
     onDragBand: (bandIdx: Int, newFreqHz: Float, newGainDb: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
     val textMeasurer = rememberTextMeasurer()
     val currentChannel by rememberUpdatedState(channel)
     val currentOnSelect by rememberUpdatedState(onSelectBand)
@@ -105,8 +94,8 @@ fun FrequencyResponseGraph(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(ObsidianVoid)
-            .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+            .background(palette.background)
+            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
             .padding(8.dp)
             .testTag("frequency_response_graph")
     ) {
@@ -119,23 +108,23 @@ fun FrequencyResponseGraph(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "CH ${channel.code}: ${channel.shortName}",
+                    text = "${channel.code} (${channel.shortName})",
                     style = MaterialTheme.typography.labelLarge,
-                    color = AmberBright,
+                    color = palette.primaryBright,
                     fontWeight = FontWeight.Bold
                 )
                 if (channel.crossover.hpSlope != FilterSlope.OFF) {
                     Text(
-                        text = "HP ${formatFrequency(channel.crossover.hpFreqHz)}Hz ${channel.crossover.hpSlope.label}",
+                        text = "HP ${formatFrequency(channel.crossover.hpFreqHz)}Hz",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PhosphorGreen
+                        color = palette.secondary
                     )
                 }
                 if (channel.crossover.lpSlope != FilterSlope.OFF) {
                     Text(
-                        text = "LP ${formatFrequency(channel.crossover.lpFreqHz)}Hz ${channel.crossover.lpSlope.label}",
+                        text = "LP ${formatFrequency(channel.crossover.lpFreqHz)}Hz",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan
+                        color = palette.tertiary
                     )
                 }
             }
@@ -145,9 +134,9 @@ fun FrequencyResponseGraph(
                 Text(
                     text = "B${activeBand.index} ${formatFrequency(activeBand.freqHz)}Hz | Q ${"%.2f".format(activeBand.q)} | $sign${"%.1f".format(activeBand.gainDb)}dB",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     modifier = Modifier
-                        .background(ConsolePanel, RoundedCornerShape(4.dp))
+                        .background(palette.panel, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -157,7 +146,7 @@ fun FrequencyResponseGraph(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
-                .height(175.dp)
+                .height(172.dp)
         ) {
             Canvas(
                 modifier = Modifier
@@ -182,9 +171,7 @@ fun FrequencyResponseGraph(
                                     bestIdx = idx
                                 }
                             }
-                            if (bestIdx >= 0) {
-                                currentOnSelect(bestIdx)
-                            }
+                            if (bestIdx >= 0) currentOnSelect(bestIdx)
                         }
                     }
                     .pointerInput(Unit) {
@@ -248,16 +235,15 @@ fun FrequencyResponseGraph(
                 val gridLabelStyle = TextStyle(
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 8.5.sp,
-                    color = TextMuted
+                    color = palette.textMuted
                 )
 
-                // 1. Horizontal dB Grid Lines (+18 to -24)
                 val dbSteps = listOf(18f, 12f, 6f, 0f, -6f, -12f, -18f, -24f)
                 dbSteps.forEach { db ->
                     val y = padTop + dbToFraction(db) * plotH
                     val isZero = db == 0f
                     drawLine(
-                        color = if (isZero) PhosphorGreen.copy(alpha = 0.55f) else PhosphorGridGreen.copy(alpha = 0.45f),
+                        color = if (isZero) palette.secondary.copy(alpha = 0.55f) else palette.gridGreen.copy(alpha = 0.45f),
                         start = Offset(padLeft, y),
                         end = Offset(padLeft + plotW, y),
                         strokeWidth = if (isZero) 1.4.dp.toPx() else 0.7.dp.toPx()
@@ -268,7 +254,6 @@ fun FrequencyResponseGraph(
                     }
                 }
 
-                // 2. Vertical Log Frequency Grid Lines
                 val freqGrid = listOf(
                     20.0 to "20", 40.0 to "40", 63.0 to "63", 100.0 to "100",
                     200.0 to "200", 500.0 to "500", 1000.0 to "1k", 2000.0 to "2k",
@@ -277,7 +262,7 @@ fun FrequencyResponseGraph(
                 freqGrid.forEach { (freq, label) ->
                     val x = padLeft + freqToFraction(freq) * plotW
                     drawLine(
-                        color = PhosphorGridGreen.copy(alpha = 0.45f),
+                        color = palette.gridGreen.copy(alpha = 0.45f),
                         start = Offset(x, padTop),
                         end = Offset(x, padTop + plotH),
                         strokeWidth = 0.7.dp.toPx()
@@ -287,7 +272,6 @@ fun FrequencyResponseGraph(
                     }
                 }
 
-                // 3. Real-Time 32-Band RTA Spectrum Bars
                 if (showRta && spectrumBars.isNotEmpty()) {
                     val barCount = spectrumBars.size
                     val barW = (plotW / barCount) * 0.72f
@@ -301,8 +285,8 @@ fun FrequencyResponseGraph(
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        PhosphorGreen.copy(alpha = 0.36f),
-                                        PhosphorGreen.copy(alpha = 0.08f)
+                                        palette.secondary.copy(alpha = 0.34f),
+                                        palette.secondary.copy(alpha = 0.06f)
                                     ),
                                     startY = topY,
                                     endY = padTop + plotH
@@ -314,7 +298,6 @@ fun FrequencyResponseGraph(
                     }
                 }
 
-                // 4. Composite Frequency Response Curve & Filled Area
                 val curvePath = Path()
                 val fillPath = Path()
                 val zeroY = padTop + dbToFraction(0f) * plotH
@@ -335,14 +318,11 @@ fun FrequencyResponseGraph(
                 fillPath.lineTo(padLeft + plotW, zeroY)
                 fillPath.close()
 
-                val curveColor = if (globalBypass) TextMuted else AmberPrimary
+                val curveColor = if (globalBypass) palette.textMuted else palette.primary
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(
-                            curveColor.copy(alpha = 0.32f),
-                            curveColor.copy(alpha = 0.04f)
-                        ),
+                        colors = listOf(curveColor.copy(alpha = 0.32f), curveColor.copy(alpha = 0.04f)),
                         startY = padTop,
                         endY = padTop + plotH
                     )
@@ -353,11 +333,10 @@ fun FrequencyResponseGraph(
                     style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
                 )
 
-                // 5. HPF / LPF Cutoff Markers ('H' and 'L' like a/d/s/ console)
                 if (channel.crossover.hpSlope != FilterSlope.OFF) {
                     val hx = padLeft + freqToFraction(channel.crossover.hpFreqHz.toDouble()) * plotW
                     drawLine(
-                        color = PhosphorGreen.copy(alpha = 0.7f),
+                        color = palette.secondary.copy(alpha = 0.7f),
                         start = Offset(hx, padTop),
                         end = Offset(hx, padTop + plotH),
                         strokeWidth = 1.dp.toPx()
@@ -366,13 +345,13 @@ fun FrequencyResponseGraph(
                         textMeasurer,
                         "H:${formatFrequency(channel.crossover.hpFreqHz)}",
                         Offset((hx + 3.dp.toPx()).coerceAtMost(padLeft + plotW - 44.dp.toPx()), padTop + plotH - 14.dp.toPx()),
-                        TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = PhosphorGreen)
+                        TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.secondary)
                     )
                 }
                 if (channel.crossover.lpSlope != FilterSlope.OFF) {
                     val lx = padLeft + freqToFraction(channel.crossover.lpFreqHz.toDouble()) * plotW
                     drawLine(
-                        color = ElectricCyan.copy(alpha = 0.7f),
+                        color = palette.tertiary.copy(alpha = 0.7f),
                         start = Offset(lx, padTop),
                         end = Offset(lx, padTop + plotH),
                         strokeWidth = 1.dp.toPx()
@@ -381,47 +360,44 @@ fun FrequencyResponseGraph(
                         textMeasurer,
                         "L:${formatFrequency(channel.crossover.lpFreqHz)}",
                         Offset((lx - 40.dp.toPx()).coerceAtLeast(padLeft + 2.dp.toPx()), padTop + plotH - 14.dp.toPx()),
-                        TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = ElectricCyan)
+                        TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.tertiary)
                     )
                 }
 
-                // 6. Interactive PEQ Band Nodes (1..10)
                 channel.eqBands.forEachIndexed { idx, band ->
                     val bx = padLeft + freqToFraction(band.freqHz.toDouble()) * plotW
                     val by = padTop + dbToFraction(band.gainDb.coerceIn(MIN_DB, MAX_DB)) * plotH
                     val isSelected = idx == selectedBandIndex
-                    val nodeColor = when {
-                        !band.enabled -> TextMuted
-                        isSelected -> AmberBright
-                        else -> Color(0xFFCBD5E1)
-                    }
                     val radius = if (isSelected) 11.dp.toPx() else 8.5.dp.toPx()
 
                     if (isSelected) {
                         drawCircle(
-                            color = AmberPrimary.copy(alpha = 0.35f),
+                            color = palette.primary.copy(alpha = 0.35f),
                             radius = radius + 4.dp.toPx(),
                             center = Offset(bx, by)
                         )
                     }
                     drawCircle(
-                        color = if (isSelected) AmberPrimary else Color(0xFF283240),
+                        color = if (isSelected) palette.primary else palette.panelElevated,
                         radius = radius,
                         center = Offset(bx, by)
                     )
                     drawCircle(
-                        color = if (!band.enabled) SignalRed else nodeColor,
+                        color = when {
+                            !band.enabled -> palette.danger
+                            isSelected -> palette.primaryBright
+                            else -> palette.textSecondary
+                        },
                         radius = radius,
                         center = Offset(bx, by),
                         style = Stroke(width = if (isSelected) 2.dp.toPx() else 1.2.dp.toPx())
                     )
 
-                    val numStr = "${band.index}"
-                    val numColor = if (isSelected) ObsidianVoid else TextPrimary
+                    val numColor = if (isSelected) palette.background else palette.textPrimary
                     val xOff = if (band.index >= 10) 5.5.dp.toPx() else 3.dp.toPx()
                     drawAxisLabel(
                         textMeasurer,
-                        numStr,
+                        "${band.index}",
                         Offset(bx - xOff, by - 6.dp.toPx()),
                         TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = numColor)
                     )

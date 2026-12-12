@@ -7,10 +7,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,26 +43,13 @@ import com.example.dsp.EqFilterShape
 import com.example.dsp.EqMode
 import com.example.dsp.formatFrequency
 import com.example.ui.components.VerticalFader
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberDim
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ConsolePanelElevated
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElectricCyanDim
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalDspPalette
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * 10-Band Parametric / Graphic Equalizer Console (a/d/s/ & JL Audio TüN combined workflow).
+ * 10-Band Parametric / Graphic Equalizer Console (2.1 L / R / SUB).
  */
 @Composable
 fun EqTuningScreen(
@@ -80,6 +66,7 @@ fun EqTuningScreen(
     onToggleSoloAudition: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
     val activeBand = channel.eqBands.getOrNull(selectedBandIndex) ?: channel.eqBands.first()
 
     Column(
@@ -105,7 +92,7 @@ fun EqTuningScreen(
             ToolbarChip(
                 label = if (channel.eqBypass) "PASS (ON)" else "PASS",
                 active = channel.eqBypass,
-                activeColor = SignalRed,
+                activeColor = palette.danger,
                 onClick = onToggleEqBypass,
                 tag = "eq_pass_btn"
             )
@@ -118,14 +105,14 @@ fun EqTuningScreen(
             ToolbarChip(
                 label = "ALL ON",
                 active = channel.eqBands.all { it.enabled },
-                activeColor = PhosphorGreen,
+                activeColor = palette.secondary,
                 onClick = { onSetAllBandsEnabled(true) },
                 tag = "eq_all_on_btn"
             )
             ToolbarChip(
                 label = "ALL OFF",
                 active = channel.eqBands.none { it.enabled },
-                activeColor = SignalRed,
+                activeColor = palette.danger,
                 onClick = { onSetAllBandsEnabled(false) },
                 tag = "eq_all_off_btn"
             )
@@ -136,9 +123,9 @@ fun EqTuningScreen(
                 tag = "eq_reorder_btn"
             )
             ToolbarChip(
-                label = if (soloAudition) "SOLO CH ${channel.code}" else "PAIR LISTEN",
+                label = if (soloAudition) "SOLO ${channel.code}" else "2.1 LISTEN",
                 active = soloAudition,
-                activeColor = ElectricCyan,
+                activeColor = palette.tertiary,
                 onClick = onToggleSoloAudition,
                 tag = "eq_solo_btn"
             )
@@ -149,8 +136,8 @@ fun EqTuningScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .horizontalScroll(rememberScrollState())
                 .padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -167,7 +154,7 @@ fun EqTuningScreen(
             }
         }
 
-        // 3. Selected Band Precision Inspector (Fre Hz, Q-Factor, Gain dB, Shape: Peak / LowShelf / HighShelf)
+        // 3. Selected Band Precision Inspector
         SelectedBandInspector(
             band = activeBand,
             isGeqLocked = channel.eqMode == EqMode.GEQ,
@@ -187,14 +174,15 @@ private fun EqBandColumn(
     onGainChange: (Float) -> Unit,
     onToggleEnabled: () -> Unit
 ) {
+    val palette = LocalDspPalette.current
     Column(
         modifier = Modifier
             .width(56.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) ConsolePanelElevated else ObsidianVoid)
+            .background(if (isSelected) palette.panelElevated else palette.background)
             .border(
                 width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) AmberPrimary else ConsoleBorder,
+                color = if (isSelected) palette.primary else palette.border,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onSelect)
@@ -206,39 +194,39 @@ private fun EqBandColumn(
         Text(
             text = "${band.index}",
             style = MaterialTheme.typography.labelMedium,
-            color = if (isSelected) AmberBright else SignalRed,
+            color = if (isSelected) palette.primaryBright else palette.danger,
             fontWeight = FontWeight.Bold
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ConsolePanel, RoundedCornerShape(4.dp))
+                .background(palette.panel, RoundedCornerShape(4.dp))
                 .padding(vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = formatFrequency(band.freqHz),
                 style = MaterialTheme.typography.labelSmall,
-                color = TextPrimary
+                color = palette.textPrimary
             )
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ConsolePanel, RoundedCornerShape(4.dp))
+                .background(palette.panel, RoundedCornerShape(4.dp))
                 .padding(vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "%.2f".format(band.q),
                 style = MaterialTheme.typography.labelSmall,
-                color = ElectricCyan
+                color = palette.tertiary
             )
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ConsolePanel, RoundedCornerShape(4.dp))
+                .background(palette.panel, RoundedCornerShape(4.dp))
                 .padding(vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -246,7 +234,7 @@ private fun EqBandColumn(
             Text(
                 text = "$sign${"%.1f".format(band.gainDb)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (band.gainDb == 0f) TextSecondary else AmberBright
+                color = if (band.gainDb == 0f) palette.textSecondary else palette.primaryBright
             )
         }
 
@@ -256,13 +244,13 @@ private fun EqBandColumn(
             onValueChange = onGainChange,
             defaultValue = 0f,
             isCenterZero = true,
-            activeColor = if (band.enabled && !isBypassed) SignalRed else TextMuted,
+            activeColor = if (band.enabled && !isBypassed) palette.danger else palette.textMuted,
             enabled = band.enabled && !isBypassed,
             width = 40.dp,
             height = 124.dp
         )
 
-        // Green / Red LED Active Toggle (matches a/d/s/ green dots below faders)
+        // Green / Red LED Active Toggle
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
@@ -276,8 +264,8 @@ private fun EqBandColumn(
                 modifier = Modifier
                     .size(12.dp)
                     .clip(CircleShape)
-                    .background(if (band.enabled) PhosphorGreen else SignalRed.copy(alpha = 0.45f))
-                    .border(1.dp, ConsoleBorder, CircleShape)
+                    .background(if (band.enabled) palette.secondary else palette.danger.copy(alpha = 0.45f))
+                    .border(1.dp, palette.border, CircleShape)
             )
         }
     }
@@ -289,12 +277,13 @@ private fun SelectedBandInspector(
     isGeqLocked: Boolean,
     onUpdate: (freqHz: Float?, q: Float?, gainDb: Float?, shape: EqFilterShape?, enabled: Boolean?) -> Unit
 ) {
+    val palette = LocalDspPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(ConsolePanel)
-            .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+            .background(palette.panel)
+            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -306,7 +295,7 @@ private fun SelectedBandInspector(
             Text(
                 text = "ปรับละเอียด Band #${band.index}",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EqFilterShape.entries.forEach { shape ->
@@ -314,15 +303,15 @@ private fun SelectedBandInspector(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (active) ElectricCyanDim else ObsidianVoid)
-                            .border(1.dp, if (active) ElectricCyan else ConsoleBorder, RoundedCornerShape(6.dp))
+                            .background(if (active) palette.tertiaryDim else palette.background)
+                            .border(1.dp, if (active) palette.tertiary else palette.border, RoundedCornerShape(6.dp))
                             .clickable { onUpdate(null, null, null, shape, null) }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = shape.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (active) ElectricCyan else TextSecondary
+                            color = if (active) palette.tertiary else palette.textSecondary
                         )
                     }
                 }
@@ -336,12 +325,12 @@ private fun SelectedBandInspector(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("FREQ", style = MaterialTheme.typography.labelMedium, color = TextSecondary, modifier = Modifier.width(44.dp))
+            Text("FREQ", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary, modifier = Modifier.width(44.dp))
             IconButton(
                 onClick = { onUpdate((band.freqHz * 0.95f).coerceAtLeast(16f), null, null, null, null) },
                 enabled = !isGeqLocked
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease frequency", tint = TextPrimary)
+                Icon(Icons.Default.Remove, contentDescription = "Decrease frequency", tint = palette.textPrimary)
             }
             Slider(
                 value = freqNorm,
@@ -350,19 +339,19 @@ private fun SelectedBandInspector(
                     onUpdate(nextFreq, null, null, null, null)
                 },
                 enabled = !isGeqLocked,
-                colors = SliderDefaults.colors(thumbColor = AmberPrimary, activeTrackColor = AmberPrimary),
+                colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary),
                 modifier = Modifier.weight(1f)
             )
             IconButton(
                 onClick = { onUpdate((band.freqHz * 1.05f).coerceAtMost(20000f), null, null, null, null) },
                 enabled = !isGeqLocked
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Increase frequency", tint = TextPrimary)
+                Icon(Icons.Default.Add, contentDescription = "Increase frequency", tint = palette.textPrimary)
             }
             Text(
                 text = "${formatFrequency(band.freqHz)} Hz",
                 style = MaterialTheme.typography.labelMedium,
-                color = TextPrimary,
+                color = palette.textPrimary,
                 modifier = Modifier.width(68.dp)
             )
         }
@@ -373,12 +362,12 @@ private fun SelectedBandInspector(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Q", style = MaterialTheme.typography.labelMedium, color = TextSecondary, modifier = Modifier.width(44.dp))
+            Text("Q", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary, modifier = Modifier.width(44.dp))
             IconButton(
                 onClick = { onUpdate(null, (band.q - 0.1f).coerceAtLeast(0.4f), null, null, null) },
                 enabled = !isGeqLocked
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease Q", tint = TextPrimary)
+                Icon(Icons.Default.Remove, contentDescription = "Decrease Q", tint = palette.textPrimary)
             }
             Slider(
                 value = band.q,
@@ -387,19 +376,19 @@ private fun SelectedBandInspector(
                 },
                 valueRange = 0.4f..16f,
                 enabled = !isGeqLocked,
-                colors = SliderDefaults.colors(thumbColor = ElectricCyan, activeTrackColor = ElectricCyan),
+                colors = SliderDefaults.colors(thumbColor = palette.tertiary, activeTrackColor = palette.tertiary),
                 modifier = Modifier.weight(1f)
             )
             IconButton(
                 onClick = { onUpdate(null, (band.q + 0.1f).coerceAtMost(16f), null, null, null) },
                 enabled = !isGeqLocked
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Increase Q", tint = TextPrimary)
+                Icon(Icons.Default.Add, contentDescription = "Increase Q", tint = palette.textPrimary)
             }
             Text(
                 text = "%.2f".format(band.q),
                 style = MaterialTheme.typography.labelMedium,
-                color = ElectricCyan,
+                color = palette.tertiary,
                 modifier = Modifier.width(68.dp)
             )
         }
@@ -410,9 +399,9 @@ private fun SelectedBandInspector(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("GAIN", style = MaterialTheme.typography.labelMedium, color = TextSecondary, modifier = Modifier.width(44.dp))
+            Text("GAIN", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary, modifier = Modifier.width(44.dp))
             IconButton(onClick = { onUpdate(null, null, (band.gainDb - 0.5f).coerceAtLeast(-18f), null, null) }) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease Gain", tint = TextPrimary)
+                Icon(Icons.Default.Remove, contentDescription = "Decrease Gain", tint = palette.textPrimary)
             }
             Slider(
                 value = band.gainDb,
@@ -420,17 +409,17 @@ private fun SelectedBandInspector(
                     onUpdate(null, null, (nextG * 10f).roundToInt() / 10f, null, null)
                 },
                 valueRange = -18f..18f,
-                colors = SliderDefaults.colors(thumbColor = PhosphorGreen, activeTrackColor = PhosphorGreen),
+                colors = SliderDefaults.colors(thumbColor = palette.secondary, activeTrackColor = palette.secondary),
                 modifier = Modifier.weight(1f)
             )
             IconButton(onClick = { onUpdate(null, null, (band.gainDb + 0.5f).coerceAtMost(18f), null, null) }) {
-                Icon(Icons.Default.Add, contentDescription = "Increase Gain", tint = TextPrimary)
+                Icon(Icons.Default.Add, contentDescription = "Increase Gain", tint = palette.textPrimary)
             }
             OutlinedButton(
                 onClick = { onUpdate(null, null, 0f, null, null) },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberBright),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.primaryBright),
                 modifier = Modifier.width(68.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "${if (band.gainDb > 0f) "+" else ""}${"%.1f".format(band.gainDb)}dB",
@@ -445,16 +434,17 @@ private fun SelectedBandInspector(
 fun ToolbarChip(
     label: String,
     active: Boolean,
-    activeColor: androidx.compose.ui.graphics.Color = AmberPrimary,
+    activeColor: Color = LocalDspPalette.current.primary,
     onClick: () -> Unit,
     tag: String = ""
 ) {
+    val palette = LocalDspPalette.current
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(7.dp))
-            .background(if (active) activeColor.copy(alpha = 0.2f) else ConsolePanelElevated)
-            .border(1.dp, if (active) activeColor else ConsoleBorder, RoundedCornerShape(7.dp))
+            .background(if (active) activeColor.copy(alpha = 0.2f) else palette.panelElevated)
+            .border(1.dp, if (active) activeColor else palette.border, RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)
             .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier),
@@ -463,7 +453,7 @@ fun ToolbarChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (active) activeColor else TextPrimary,
+            color = if (active) activeColor else palette.textPrimary,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
         )
     }

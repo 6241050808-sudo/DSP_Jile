@@ -44,26 +44,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.PresetEntity
-import com.example.ui.theme.AmberBright
-import com.example.ui.theme.AmberDim
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.ConsoleBorder
-import com.example.ui.theme.ConsolePanel
-import com.example.ui.theme.ConsolePanelElevated
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PhosphorGreen
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalDspPalette
 
 /**
- * Preset Manager & Sharing Screen:
- * - Save current tuning to Room database for reuse
- * - Pin quick-access presets to the top console bar
- * - Share presets as .jiledsp file or compressed JILE-DSP-v1 share code via Android Share Sheet
- * - Import presets from pasted share code/JSON or picked file
+ * Preset Manager & Sharing Screen using active theme palette.
  */
 @Composable
 fun PresetsAndShareScreen(
@@ -80,6 +64,7 @@ fun PresetsAndShareScreen(
     onImportFileUri: (android.net.Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDspPalette.current
     var saveName by remember(currentPresetName) { mutableStateOf(currentPresetName) }
     var saveDesc by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -102,20 +87,20 @@ fun PresetsAndShareScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "บันทึกค่าการปรับแต่งเสียง (Save Preset)",
+                text = "บันทึกค่าการปรับแต่งเสียง 2.1 (Save Preset)",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
             OutlinedTextField(
                 value = saveName,
                 onValueChange = { saveName = it },
-                label = { Text("ชื่อพรีเซ็ต (เช่น รถเก๋ง SQ, เบสแน่น)") },
+                label = { Text("ชื่อพรีเซ็ต (เช่น 2.1 SQ, เบสแน่น)") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -133,7 +118,7 @@ fun PresetsAndShareScreen(
                     onSavePreset(saveName, saveDesc)
                     saveDesc = ""
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = ObsidianVoid),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.background),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("save_preset_button")
@@ -148,20 +133,20 @@ fun PresetsAndShareScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "แชร์ & นำเข้าการตั้งค่า (Share & Import)",
                 style = MaterialTheme.typography.titleSmall,
-                color = ElectricCyan
+                color = palette.tertiary
             )
             Text(
-                text = "ส่งต่อค่าจูน EQ, Crossover, Delay และเอฟเฟกต์ทั้งหมดให้เพื่อนหรือเครื่องอื่นได้ทันที",
+                text = "ส่งต่อค่าจูน EQ 2.1, Crossover, Delay และเอฟเฟกต์ทั้งหมดให้เพื่อนหรือเครื่องอื่นได้ทันที",
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                color = palette.textSecondary
             )
 
             Row(
@@ -170,7 +155,7 @@ fun PresetsAndShareScreen(
             ) {
                 Button(
                     onClick = onShareFile,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.tertiary, contentColor = palette.background),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("share_file_button")
@@ -206,7 +191,7 @@ fun PresetsAndShareScreen(
                         .weight(1f)
                         .testTag("import_code_button")
                 ) {
-                    Text("วางโค้ดนำเข้า", style = MaterialTheme.typography.labelSmall, color = PhosphorGreen)
+                    Text("วางโค้ดนำเข้า", style = MaterialTheme.typography.labelSmall, color = palette.secondary)
                 }
                 OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -223,15 +208,15 @@ fun PresetsAndShareScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(ConsolePanel)
-                .border(1.dp, ConsoleBorder, RoundedCornerShape(10.dp))
+                .background(palette.panel)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "คลังพรีเซ็ตที่บันทึกไว้ (${presets.size})",
                 style = MaterialTheme.typography.titleSmall,
-                color = AmberBright
+                color = palette.primaryBright
             )
 
             presets.forEach { preset ->
@@ -240,8 +225,8 @@ fun PresetsAndShareScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isActive) ConsolePanelElevated else ObsidianVoid)
-                        .border(1.dp, if (isActive) AmberPrimary else ConsoleBorder, RoundedCornerShape(8.dp))
+                        .background(if (isActive) palette.panelElevated else palette.background)
+                        .border(1.dp, if (isActive) palette.primary else palette.border, RoundedCornerShape(8.dp))
                         .clickable { onLoadPreset(preset) }
                         .padding(10.dp)
                         .testTag("preset_item_${preset.id}"),
@@ -256,12 +241,12 @@ fun PresetsAndShareScreen(
                             Text(
                                 text = preset.name,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = if (isActive) AmberBright else TextPrimary
+                                color = if (isActive) palette.primaryBright else palette.textPrimary
                             )
                             Box(
                                 modifier = Modifier
                                     .background(
-                                        if (preset.isFactory) AmberDim else ElectricCyan.copy(alpha = 0.18f),
+                                        if (preset.isFactory) palette.primaryDim else palette.tertiaryDim,
                                         RoundedCornerShape(4.dp)
                                     )
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
@@ -269,14 +254,14 @@ fun PresetsAndShareScreen(
                                 Text(
                                     text = if (preset.isFactory) "FACTORY" else "SAVED",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (preset.isFactory) AmberBright else ElectricCyan
+                                    color = if (preset.isFactory) palette.primaryBright else palette.tertiary
                                 )
                             }
                         }
                         Text(
                             text = preset.description,
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = palette.textSecondary
                         )
                     }
 
@@ -285,7 +270,7 @@ fun PresetsAndShareScreen(
                             Icon(
                                 imageVector = Icons.Default.PushPin,
                                 contentDescription = "ปักหมุดพรีเซ็ต",
-                                tint = if (preset.isPinned) PhosphorGreen else TextMuted
+                                tint = if (preset.isPinned) palette.secondary else palette.textMuted
                             )
                         }
                         if (!preset.isFactory) {
@@ -293,7 +278,7 @@ fun PresetsAndShareScreen(
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = "ลบพรีเซ็ต",
-                                    tint = SignalRed
+                                    tint = palette.danger
                                 )
                             }
                         }
@@ -312,7 +297,7 @@ fun PresetsAndShareScreen(
                     Text(
                         text = "วางโค้ด JILE-DSP-v1:... หรือข้อมูล JSON ที่ได้รับจากเพื่อน",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = palette.textSecondary
                     )
                     OutlinedTextField(
                         value = importInput,

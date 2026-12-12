@@ -1,52 +1,52 @@
 package com.example.dsp
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioAttributes
+import android.content.pm.PackageManager
 import android.media.AudioFormat
-import android.media.AudioTrack
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.net.Uri
-import android.provider.OpenableColumns
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.pow
-import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlin.math.tanh
-import kotlin.random.Random
 
 /**
- * Real-time 44.1kHz Stereo PCM Audio DSP Engine.
- * Processes live test signals, built-in studio groove, or decoded local audio files
- * through real-time HPF/LPF crossovers, 10-band PEQ, time alignment delay, phase invert,
- * Mid/Side stereo widener, Schroeder reverb, dynamic bass, and RMS/Peak compressor.
+ * Real-Time 32-Band Audio Spectrum & 2.1 Level Analyzer.
+ * Supports two live smartphone capture modes (no Play button needed):
+ * 1. DEVICE_MUSIC: Captures FFT directly from music currently playing on the device via Visualizer(0).
+ * 2. MICROPHONE: Captures PCM directly from the mobile microphone via AudioRecord for acoustic RTA tuning.
+ *
+ * Includes adjustable RTA Gain (-12..+24 dB), Smoothing (Fast/Medium/Slow), and optional DSP Curve weighting.
  */
 class RealTimeDspEngine(private val context: Context) {
 
     companion object {
         const val SAMPLE_RATE = 44100
-        private const val BUFFER_FRAMES = 1024
-        private const val MAX_DELAY_SAMPLES = 2205 // 50ms at 44.1kHz
+        private const val MIC_BUFFER_FRAMES = 1024
+        private const val BAND_COUNT = 32
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var playbackJob: Job? = null
+    private var captureJob: Job? = null
 
     @Volatile
     private var currentConfig: DspConfiguration = DspConfiguration()
@@ -58,59 +58,55 @@ class RealTimeDspEngine(private val context: Context) {
     private var auditionSingleChannel: Boolean = false
 
     @Volatile
-    private var decodedFilePcm: ShortArray? = null
+    private var spectrumSource: SpectrumSource = SpectrumSource.DEVICE_MUSIC
 
     @Volatile
-    private var decodedFileSampleRate: Int = SAMPLE_RATE
+    private var rtaEnabled: Boolean = true
 
     @Volatile
-    private var decodedFileChannels: Int = 2
+    private var rtaGainDb: Float = 6f
 
     @Volatile
-    private var fileCursor: Int = 0
+    private var rtaSmoothing: RtaSmoothing = RtaSmoothing.MEDIUM
 
-    private val _telemetry = MutableStateFlow(AudioTelemetry())
-    val telemetry: StateFlow<AudioTelemetry> = _telemetry.asStateFlow()
-
-    // Cached coefficients rebuilt atomically on parameter updates
     @Volatile
-    private var leftSections: List<BiquadCoefficients> = emptyList()
+    private var rtaDspWeighted: Boolean = true
+
     @Volatile
-    private var rightSections: List<BiquadCoefficients> = emptyList()
+    private var activeChannelResponseDb: FloatArray = FloatArray(BAND_COUNT)
+
     @Volatile
-    private var dynamicBassCoeff: BiquadCoefficients = BiquadCoefficients.UNITY
+    private var leftResponseLinear: FloatArray = FloatArray(BAND_COUNT) { 1f }
 
-    // Filter state arrays (max 24 sections per channel)
-    private val leftBiquads = Array(24) { BiquadState() }
-    private val rightBiquads = Array(24) { BiquadState() }
-    private val dynBassLeft = BiquadState()
-    private val dynBassRight = BiquadState()
+    @Volatile
+    private var rightResponseLinear: FloatArray = FloatArray(BAND_COUNT) { 1f }
 
-    // Delay ring buffers
-    private val delayBufL = DoubleArray(MAX_DELAY_SAMPLES)
-    private val delayBufR = DoubleArray(MAX_DELAY_SAMPLES)
-    private var delayWriteIdx = 0
+    @Volatile
+    private var subResponseLinear: FloatArray = FloatArray(BAND_COUNT) { 1f }
 
-    // Schroeder Reverb Comb + Allpass buffers
-    private val combDelays = intArrayOf(1116, 1188, 1277, 1356)
-    private val combBuffersL = Array(4) { DoubleArray(combDelays[it]) }
-    private val combBuffersR = Array(4) { DoubleArray(combDelays[it] + 23) }
-    private val combIdxL = IntArray(4)
-    private val combIdxR = IntArray(4)
-    private val allpassDelays = intArrayOf(556, 441)
-    private val apBuffersL = Array(2) { DoubleArray(allpassDelays[it]) }
-    private val apBuffersR = Array(2) { DoubleArray(allpassDelays[it] + 17) }
-    private val apIdxL = IntArray(2)
-    private val apIdxR = IntArray(2)
+    private val smoothedBars = FloatArray(BAND_COUNT)
 
-    // Goertzel / RTA center frequencies (32 bands from 25Hz to 16kHz)
-    private val rtaFrequencies = DoubleArray(32) { i ->
-        25.0 * (16000.0 / 25.0).pow(i / 31.0)
+    private val rtaFrequencies = DoubleArray(BAND_COUNT) { i ->
+        25.0 * (16000.0 / 25.0).pow(i / (BAND_COUNT - 1).toDouble())
     }
-    private val rtaCosCoeffs = DoubleArray(32) { i ->
+    private val rtaCosCoeffs = DoubleArray(BAND_COUNT) { i ->
         2.0 * cos(2.0 * PI * rtaFrequencies[i] / SAMPLE_RATE)
     }
-    private val rtaWindow = DoubleArray(BUFFER_FRAMES)
+    private val hannWindow = DoubleArray(MIC_BUFFER_FRAMES) { n ->
+        0.5 * (1.0 - cos(2.0 * PI * n / (MIC_BUFFER_FRAMES - 1)))
+    }
+
+    private val _telemetry = MutableStateFlow(
+        AudioTelemetry(hasAudioPermission = hasRecordAudioPermission())
+    )
+    val telemetry: StateFlow<AudioTelemetry> = _telemetry.asStateFlow()
+
+    fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     fun updateConfiguration(
         config: DspConfiguration,
@@ -121,503 +117,341 @@ class RealTimeDspEngine(private val context: Context) {
         activeAuditionChannelId = selectedChannelId
         auditionSingleChannel = soloSelectedChannel
 
-        val (chL, chR) = resolveStereoPairChannels(config, selectedChannelId, soloSelectedChannel)
-        leftSections = BiquadMath.buildChannelSections(chL, SAMPLE_RATE.toDouble())
-        rightSections = BiquadMath.buildChannelSections(chR, SAMPLE_RATE.toDouble())
-        dynamicBassCoeff = if (config.effects.dynamicBassDb > 0.05f || config.effects.loudnessContour) {
-            val boost = config.effects.dynamicBassDb + if (config.effects.loudnessContour) 4.0f else 0f
-            BiquadMath.designLowShelf(SAMPLE_RATE.toDouble(), 75.0, 0.707, boost.toDouble())
-        } else {
-            BiquadCoefficients.UNITY
+        val chL = config.channels.getOrElse(0) { config.channels.first() }
+        val chR = config.channels.getOrElse(1) { chL }
+        val chSub = config.channels.getOrElse(2) { chL }
+        val activeCh = config.channels.getOrElse(selectedChannelId) { chL }
+
+        val secL = BiquadMath.buildChannelSections(chL, SAMPLE_RATE.toDouble())
+        val secR = BiquadMath.buildChannelSections(chR, SAMPLE_RATE.toDouble())
+        val secSub = BiquadMath.buildChannelSections(chSub, SAMPLE_RATE.toDouble())
+        val secActive = if (config.effects.globalBypass) emptyList()
+        else BiquadMath.buildChannelSections(activeCh, SAMPLE_RATE.toDouble())
+
+        val newActiveDb = FloatArray(BAND_COUNT)
+        val newL = FloatArray(BAND_COUNT)
+        val newR = FloatArray(BAND_COUNT)
+        val newSub = FloatArray(BAND_COUNT)
+
+        for (i in 0 until BAND_COUNT) {
+            val f = rtaFrequencies[i]
+            newActiveDb[i] = BiquadMath.evaluateMagnitudeDb(secActive, SAMPLE_RATE.toDouble(), f)
+            newL[i] = dbToLinear(BiquadMath.evaluateMagnitudeDb(secL, SAMPLE_RATE.toDouble(), f).toDouble()).toFloat()
+            newR[i] = dbToLinear(BiquadMath.evaluateMagnitudeDb(secR, SAMPLE_RATE.toDouble(), f).toDouble()).toFloat()
+            newSub[i] = dbToLinear(BiquadMath.evaluateMagnitudeDb(secSub, SAMPLE_RATE.toDouble(), f).toDouble()).toFloat()
+        }
+
+        activeChannelResponseDb = newActiveDb
+        leftResponseLinear = newL
+        rightResponseLinear = newR
+        subResponseLinear = newSub
+    }
+
+    fun updateRtaSettings(
+        enabled: Boolean = rtaEnabled,
+        source: SpectrumSource = spectrumSource,
+        gainDb: Float = rtaGainDb,
+        smoothing: RtaSmoothing = rtaSmoothing,
+        dspWeighted: Boolean = rtaDspWeighted
+    ) {
+        val sourceChanged = source != spectrumSource
+        val enabledChanged = enabled != rtaEnabled
+        rtaEnabled = enabled
+        spectrumSource = source
+        rtaGainDb = gainDb.coerceIn(-12f, 24f)
+        rtaSmoothing = smoothing
+        rtaDspWeighted = dspWeighted
+
+        _telemetry.value = _telemetry.value.copy(
+            spectrumSource = source,
+            hasAudioPermission = hasRecordAudioPermission()
+        )
+
+        if (!rtaEnabled) {
+            stop()
+        } else if (sourceChanged || enabledChanged || captureJob?.isActive != true) {
+            restartCapture()
         }
     }
 
-    private fun resolveStereoPairChannels(
-        config: DspConfiguration,
-        selectedId: Int,
-        soloSelected: Boolean
-    ): Pair<DspChannel, DspChannel> {
-        val selected = config.channels.getOrElse(selectedId) { config.channels.first() }
-        if (soloSelected) return selected to selected
-        val pairStart = selected.pairIndex * 2
-        val chL = config.channels.getOrElse(pairStart) { selected }
-        val chR = config.channels.getOrElse(pairStart + 1) { chL }
-        return chL to chR
-    }
-
-    fun togglePlayback() {
-        if (_telemetry.value.isPlaying) {
+    fun refreshPermissionAndStartIfEnabled() {
+        val perm = hasRecordAudioPermission()
+        _telemetry.value = _telemetry.value.copy(hasAudioPermission = perm)
+        if (perm && rtaEnabled) {
+            restartCapture()
+        } else if (!perm) {
             stop()
-        } else {
-            start()
+            _telemetry.value = _telemetry.value.copy(
+                rtaStatusNote = "กรุณาอนุญาตสิทธิ์ไมโครโฟนเพื่ออ่านสเปคตรัมเสียงในเครื่องหรือไมค์มือถือ"
+            )
         }
     }
 
     fun start() {
-        if (playbackJob?.isActive == true) return
-        resetFilterStates()
-        _telemetry.value = _telemetry.value.copy(isPlaying = true)
-        playbackJob = scope.launch {
-            runAudioLoop()
+        if (captureJob?.isActive == true) return
+        if (!rtaEnabled) return
+        restartCapture()
+    }
+
+    private fun restartCapture() {
+        captureJob?.cancel()
+        captureJob = null
+        smoothedBars.fill(0f)
+
+        val hasPerm = hasRecordAudioPermission()
+        if (!hasPerm) {
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = false,
+                hasAudioPermission = false,
+                spectrumBars = FloatArray(BAND_COUNT),
+                rtaStatusNote = "ต้องอนุญาตสิทธิ์เสียง/ไมค์ เพื่ออ่านสเปคตรัมแบบเรียลไทม์"
+            )
+            return
+        }
+
+        captureJob = scope.launch {
+            when (spectrumSource) {
+                SpectrumSource.DEVICE_MUSIC -> runSystemVisualizerLoop()
+                SpectrumSource.MICROPHONE -> runMicrophoneLoop()
+            }
         }
     }
 
     fun stop() {
-        playbackJob?.cancel()
-        playbackJob = null
+        captureJob?.cancel()
+        captureJob = null
+        smoothedBars.fill(0f)
         _telemetry.value = _telemetry.value.copy(
-            isPlaying = false,
+            isRtaActive = false,
             masterLeftLevel = 0f,
             masterRightLevel = 0f,
-            channelLevels = FloatArray(8),
-            spectrumBars = FloatArray(32),
+            channelLevels = FloatArray(3),
+            spectrumBars = FloatArray(BAND_COUNT),
             gainReductionDb = 0f
         )
     }
 
-    fun loadAudioFile(uri: Uri): Result<String> = runCatching {
-        val displayName = resolveDisplayName(uri) ?: "Custom Audio Track"
-        val extractor = MediaExtractor()
-        extractor.setDataSource(context, uri, null)
-        var trackIndex = -1
-        var format: MediaFormat? = null
-        for (i in 0 until extractor.trackCount) {
-            val f = extractor.getTrackFormat(i)
-            val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
-            if (mime.startsWith("audio/")) {
-                trackIndex = i
-                format = f
-                break
-            }
-        }
-        require(trackIndex >= 0 && format != null) { "No audio track found in selected file" }
-        extractor.selectTrack(trackIndex)
-
-        val mime = format.getString(MediaFormat.KEY_MIME)!!
-        val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-        val codec = MediaCodec.createDecoderByType(mime)
-        codec.configure(format, null, null, 0)
-        codec.start()
-
-        val pcmSamples = ArrayList<Short>(srcRate * srcChannels * 30)
-        val maxSamples = srcRate * srcChannels * 90 // Up to 90s smooth buffer in RAM
-        val info = MediaCodec.BufferInfo()
-        var inputDone = false
-        var outputDone = false
-
+    /**
+     * Captures live FFT directly from any music playing on the smartphone (Android Visualizer session 0).
+     */
+    private suspend fun runSystemVisualizerLoop() {
+        var visualizer: Visualizer? = null
         try {
-            while (!outputDone && pcmSamples.size < maxSamples) {
-                if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(5000)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val readSize = extractor.readSampleData(inBuf, 0)
-                        if (readSize < 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, readSize, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-                val outIdx = codec.dequeueOutputBuffer(info, 5000)
-                if (outIdx >= 0) {
-                    val outBuf = codec.getOutputBuffer(outIdx)
-                    if (outBuf != null && info.size > 0) {
-                        outBuf.position(info.offset)
-                        outBuf.limit(info.offset + info.size)
-                        val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        while (shortBuf.hasRemaining() && pcmSamples.size < maxSamples) {
-                            pcmSamples.add(shortBuf.get())
-                        }
-                    }
-                    codec.releaseOutputBuffer(outIdx, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        outputDone = true
-                    }
-                }
-            }
-        } finally {
-            codec.stop()
-            codec.release()
-            extractor.release()
-        }
+            val vis = Visualizer(0)
+            visualizer = vis
+            val sizeRange = Visualizer.getCaptureSizeRange()
+            val captureSize = sizeRange[1].coerceIn(256, 1024)
+            vis.enabled = false
+            vis.captureSize = captureSize
+            runCatching { vis.scalingMode = Visualizer.SCALING_MODE_NORMALIZED }
+            vis.enabled = true
 
-        val outArray = ShortArray(pcmSamples.size) { pcmSamples[it] }
-        decodedFileSampleRate = srcRate
-        decodedFileChannels = srcChannels.coerceAtLeast(1)
-        decodedFilePcm = outArray
-        fileCursor = 0
-        _telemetry.value = _telemetry.value.copy(loadedFileName = displayName)
-        if (!_telemetry.value.isPlaying) start()
-        displayName
-    }
+            val fftBytes = ByteArray(captureSize)
+            val sampleRateHz = (vis.samplingRate / 1000.0).takeIf { it in 8000.0..192000.0 } ?: SAMPLE_RATE.toDouble()
+            val halfBins = captureSize / 2
 
-    private fun resolveDisplayName(uri: Uri): String? {
-        return runCatching {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-            }
-        }.getOrNull()
-    }
-
-    private fun resetFilterStates() {
-        leftBiquads.forEach { it.reset() }
-        rightBiquads.forEach { it.reset() }
-        dynBassLeft.reset()
-        dynBassRight.reset()
-        delayBufL.fill(0.0)
-        delayBufR.fill(0.0)
-    }
-
-    private suspend fun runAudioLoop() {
-        val minBufBytes = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(BUFFER_FRAMES * 4)
-
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = true,
+                hasAudioPermission = true,
+                spectrumSource = SpectrumSource.DEVICE_MUSIC,
+                rtaStatusNote = "กำลังอ่านสเปคตรัมจากเพลงที่เล่นในเครื่อง"
             )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBufBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
 
-        val pcmOut = ShortArray(BUFFER_FRAMES * 2)
-        val byteOut = ByteArray(BUFFER_FRAMES * 4)
-        var sampleCounter = 0L
+            while (currentCoroutineContext().isActive && rtaEnabled && spectrumSource == SpectrumSource.DEVICE_MUSIC) {
+                val status = runCatching { vis.getFft(fftBytes) }.getOrDefault(Visualizer.ERROR)
+                if (status == Visualizer.SUCCESS) {
+                    val rawBands = FloatArray(BAND_COUNT)
+                    val binHz = sampleRateHz / captureSize
 
-        // Pink noise Paul Kellet state
-        var b0 = 0.0; var b1 = 0.0; var b2 = 0.0
-        var b3 = 0.0; var b4 = 0.0; var b5 = 0.0; var b6 = 0.0
-        var sweepPhase = 0.0
-        var compEnv = 0.0
+                    for (b in 0 until BAND_COUNT) {
+                        val centerHz = rtaFrequencies[b]
+                        val prevHz = if (b == 0) centerHz * 0.85 else (rtaFrequencies[b - 1] + centerHz) * 0.5
+                        val nextHz = if (b == BAND_COUNT - 1) centerHz * 1.15 else (centerHz + rtaFrequencies[b + 1]) * 0.5
 
-        try {
-            audioTrack.play()
-            while (coroutineContextIsActive()) {
-                val cfg = currentConfig
-                val fx = cfg.effects
-                val (chL, chR) = resolveStereoPairChannels(cfg, activeAuditionChannelId, auditionSingleChannel)
-                val secL = leftSections
-                val secR = rightSections
-                val dynCoeff = dynamicBassCoeff
+                        val lowBin = (prevHz / binHz).toInt().coerceIn(1, halfBins - 1)
+                        val highBin = (nextHz / binHz).roundToInt().coerceIn(lowBin, halfBins - 1)
 
-                val gainL = if (chL.muted) 0.0 else dbToLinear(chL.levelDb.toDouble())
-                val gainR = if (chR.muted) 0.0 else dbToLinear(chR.levelDb.toDouble())
-                val masterGain = if (fx.masterMuted) 0.0 else dbToLinear(fx.masterVolumeDb.toDouble())
-
-                val delaySampL = ((chL.delay.totalDelayMs / 1000.0) * SAMPLE_RATE).toInt().coerceIn(0, MAX_DELAY_SAMPLES - 1)
-                val delaySampR = ((chR.delay.totalDelayMs / 1000.0) * SAMPLE_RATE).toInt().coerceIn(0, MAX_DELAY_SAMPLES - 1)
-                val phaseL = if (chL.delay.phaseInverted) -1.0 else 1.0
-                val phaseR = if (chR.delay.phaseInverted) -1.0 else 1.0
-
-                val attackCoeff = exp(-1.0 / ((fx.attackMs.coerceAtLeast(1) / 1000.0) * SAMPLE_RATE))
-                val releaseCoeff = exp(-1.0 / ((fx.releaseMs.coerceAtLeast(10) / 1000.0) * SAMPLE_RATE))
-                val thresholdLin = dbToLinear(fx.compThresholdDb.toDouble())
-
-                var peakL = 0.0
-                var peakR = 0.0
-                var maxGainRedDb = 0.0
-
-                for (i in 0 until BUFFER_FRAMES) {
-                    val t = sampleCounter.toDouble() / SAMPLE_RATE
-                    var inL = 0.0
-                    var inR = 0.0
-
-                    when (fx.inputSource) {
-                        AudioSource.PINK_NOISE -> {
-                            val white = Random.nextDouble(-1.0, 1.0)
-                            b0 = 0.99886 * b0 + white * 0.0555179
-                            b1 = 0.99332 * b1 + white * 0.0750759
-                            b2 = 0.96900 * b2 + white * 0.1538520
-                            b3 = 0.86650 * b3 + white * 0.3104856
-                            b4 = 0.55000 * b4 + white * 0.5329522
-                            b5 = -0.7616 * b5 - white * 0.0168980
-                            val pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.06
-                            b6 = white * 0.115926
-                            inL = pink
-                            inR = pink
+                        var sumSq = 0.0
+                        var count = 0
+                        for (k in lowBin..highBin) {
+                            val re = fftBytes[2 * k].toDouble()
+                            val im = fftBytes[2 * k + 1].toDouble()
+                            val mag = hypot(re, im) / 128.0
+                            sumSq += mag * mag
+                            count++
                         }
-                        AudioSource.SINE_SWEEP -> {
-                            val sweepPos = (t % 8.0) / 8.0
-                            val freq = 22.0 * (18000.0 / 22.0).pow(sweepPos)
-                            sweepPhase += 2.0 * PI * freq / SAMPLE_RATE
-                            if (sweepPhase > 2.0 * PI) sweepPhase -= 2.0 * PI
-                            val s = sin(sweepPhase) * 0.32
-                            inL = s
-                            inR = s
-                        }
-                        AudioSource.SUB_PULSE -> {
-                            val beatPos = t % 0.65
-                            val env = exp(-beatPos * 7.5)
-                            val f = 44.0 + 38.0 * exp(-beatPos * 28.0)
-                            val s = sin(2.0 * PI * f * beatPos) * env * 0.65
-                            inL = s
-                            inR = s
-                        }
-                        AudioSource.AUDIO_FILE -> {
-                            val filePcm = decodedFilePcm
-                            if (filePcm != null && filePcm.isNotEmpty()) {
-                                val step = if (decodedFileSampleRate != SAMPLE_RATE) {
-                                    decodedFileSampleRate.toDouble() / SAMPLE_RATE
-                                } else 1.0
-                                val idx = (fileCursor * decodedFileChannels) % filePcm.size
-                                inL = filePcm[idx] / 32768.0
-                                inR = if (decodedFileChannels > 1 && idx + 1 < filePcm.size) {
-                                    filePcm[idx + 1] / 32768.0
-                                } else inL
-                                if (step == 1.0 || (i and 1) == 0) {
-                                    fileCursor = (fileCursor + 1) % (filePcm.size / decodedFileChannels).coerceAtLeast(1)
-                                }
-                            } else {
-                                // Fallback to groove if no file selected yet
-                                val (gL, gR) = synthesizeStudioGroove(t)
-                                inL = gL; inR = gR
-                            }
-                        }
-                        else -> {
-                            // Built-in studio groove (also feeds preview when hardware source selected)
-                            val (gL, gR) = synthesizeStudioGroove(t)
-                            inL = gL; inR = gR
-                        }
+                        val rmsMag = if (count > 0) sqrt(sumSq / count) else 0.0
+                        val dbVal = 20.0 * log10(rmsMag + 1e-4) + rtaGainDb
+                        rawBands[b] = ((dbVal + 52.0) / 52.0).toFloat().coerceIn(0f, 1f)
                     }
-
-                    var outL = inL
-                    var outR = inR
-
-                    if (!fx.globalBypass) {
-                        // 1. Dynamic Bass / Loudness shelf
-                        if (dynCoeff !== BiquadCoefficients.UNITY) {
-                            outL = dynBassLeft.process(outL, dynCoeff)
-                            outR = dynBassRight.process(outR, dynCoeff)
-                        }
-
-                        // 2. Crossover (HPF/LPF) + 10-band Parametric EQ
-                        val countL = secL.size.coerceAtMost(leftBiquads.size)
-                        for (s in 0 until countL) {
-                            outL = leftBiquads[s].process(outL, secL[s])
-                        }
-                        val countR = secR.size.coerceAtMost(rightBiquads.size)
-                        for (s in 0 until countR) {
-                            outR = rightBiquads[s].process(outR, secR[s])
-                        }
-
-                        // 3. Time Alignment Delay + Phase Inversion
-                        delayBufL[delayWriteIdx] = outL
-                        delayBufR[delayWriteIdx] = outR
-                        val readL = (delayWriteIdx - delaySampL + MAX_DELAY_SAMPLES) % MAX_DELAY_SAMPLES
-                        val readR = (delayWriteIdx - delaySampR + MAX_DELAY_SAMPLES) % MAX_DELAY_SAMPLES
-                        outL = delayBufL[readL] * phaseL
-                        outR = delayBufR[readR] * phaseR
-                        delayWriteIdx = (delayWriteIdx + 1) % MAX_DELAY_SAMPLES
-
-                        // 4. Mid / Side Stereo Widener
-                        if (abs(fx.stereoWidth - 1.0f) > 0.02f) {
-                            val mid = (outL + outR) * 0.5
-                            val side = (outL - outR) * 0.5 * fx.stereoWidth
-                            outL = mid + side
-                            outR = mid - side
-                        }
-
-                        // 5. Schroeder Reverb
-                        if (fx.reverbEnabled && fx.reverbMix > 0.01f) {
-                            val feedback = 0.65 + fx.reverbRoomSize * 0.23
-                            var revL = 0.0
-                            var revR = 0.0
-                            for (c in 0 until 4) {
-                                val bufL = combBuffersL[c]
-                                val idxL = combIdxL[c]
-                                val delayedL = bufL[idxL]
-                                bufL[idxL] = outL + delayedL * feedback
-                                combIdxL[c] = (idxL + 1) % bufL.size
-                                revL += delayedL
-
-                                val bufR = combBuffersR[c]
-                                val idxR = combIdxR[c]
-                                val delayedR = bufR[idxR]
-                                bufR[idxR] = outR + delayedR * feedback
-                                combIdxR[c] = (idxR + 1) % bufR.size
-                                revR += delayedR
-                            }
-                            revL *= 0.25
-                            revR *= 0.25
-                            for (a in 0 until 2) {
-                                val apL = apBuffersL[a]
-                                val iL = apIdxL[a]
-                                val dL = apL[iL]
-                                val vL = revL + dL * 0.5
-                                apL[iL] = vL
-                                apIdxL[a] = (iL + 1) % apL.size
-                                revL = dL - vL * 0.5
-
-                                val apR = apBuffersR[a]
-                                val iR = apIdxR[a]
-                                val dR = apR[iR]
-                                val vR = revR + dR * 0.5
-                                apR[iR] = vR
-                                apIdxR[a] = (iR + 1) % apR.size
-                                revR = dR - vR * 0.5
-                            }
-                            val mix = fx.reverbMix.toDouble().coerceIn(0.0, 0.8)
-                            outL = outL * (1.0 - mix * 0.4) + revL * mix
-                            outR = outR * (1.0 - mix * 0.4) + revR * mix
-                        }
-
-                        // 6. Channel Level Trim
-                        outL *= gainL
-                        outR *= gainR
-
-                        // 7. Dynamic Compressor / Limiter
-                        if (fx.compressorEnabled) {
-                            val detector = maxOf(abs(outL), abs(outR))
-                            compEnv = if (detector > compEnv) {
-                                attackCoeff * compEnv + (1.0 - attackCoeff) * detector
-                            } else {
-                                releaseCoeff * compEnv + (1.0 - releaseCoeff) * detector
-                            }
-                            if (compEnv > thresholdLin && compEnv > 1e-6) {
-                                val overDb = 20.0 * log10(compEnv / thresholdLin)
-                                val reducedDb = overDb * (1.0 - 1.0 / fx.compRatio.coerceAtLeast(1.0f))
-                                val compGain = dbToLinear(-reducedDb)
-                                outL *= compGain
-                                outR *= compGain
-                                if (reducedDb > maxGainRedDb) maxGainRedDb = reducedDb
-                            }
-                        }
-                    }
-
-                    // 8. Master Gain + Soft Limiter
-                    outL = tanh(outL * masterGain)
-                    outR = tanh(outR * masterGain)
-
-                    rtaWindow[i] = (outL + outR) * 0.5
-                    if (abs(outL) > peakL) peakL = abs(outL)
-                    if (abs(outR) > peakR) peakR = abs(outR)
-
-                    val sL = (outL * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
-                    val sR = (outR * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
-                    pcmOut[i * 2] = sL
-                    pcmOut[i * 2 + 1] = sR
-                    sampleCounter++
+                    publishSpectrumFrame(rawBands)
                 }
-
-                // Write little-endian bytes to AudioTrack
-                var bIdx = 0
-                for (s in pcmOut) {
-                    byteOut[bIdx++] = (s.toInt() and 0xFF).toByte()
-                    byteOut[bIdx++] = ((s.toInt() ushr 8) and 0xFF).toByte()
-                }
-                audioTrack.write(byteOut, 0, byteOut.size)
-
-                // Compute 32-band RTA spectrum via Goertzel algorithm
-                val spectrum = FloatArray(32)
-                for (band in 0 until 32) {
-                    val coeff = rtaCosCoeffs[band]
-                    var s0 = 0.0
-                    var s1 = 0.0
-                    var s2 = 0.0
-                    for (n in 0 until BUFFER_FRAMES step 2) {
-                        s0 = rtaWindow[n] + coeff * s1 - s2
-                        s2 = s1
-                        s1 = s0
-                    }
-                    val power = (s1 * s1 + s2 * s2 - s1 * s2 * coeff).coerceAtLeast(0.0)
-                    val mag = sqrt(power) / (BUFFER_FRAMES * 0.25)
-                    val dbNorm = ((20.0 * log10(mag + 1e-4) + 54.0) / 54.0).toFloat().coerceIn(0f, 1f)
-                    spectrum[band] = dbNorm
-                }
-
-                // Compute per-channel output meter levels from channel trims + active output
-                val avgLevel = ((peakL + peakR) * 0.5).toFloat().coerceIn(0f, 1f)
-                val chLevels = FloatArray(8) { idx ->
-                    val c = cfg.channels.getOrNull(idx)
-                    if (c == null || c.muted || fx.masterMuted) 0f
-                    else (avgLevel * dbToLinear(c.levelDb.toDouble()).toFloat() * 0.9f).coerceIn(0f, 1f)
-                }
-
-                _telemetry.value = _telemetry.value.copy(
-                    spectrumBars = spectrum,
-                    masterLeftLevel = peakL.toFloat().coerceIn(0f, 1f),
-                    masterRightLevel = peakR.toFloat().coerceIn(0f, 1f),
-                    channelLevels = chLevels,
-                    gainReductionDb = maxGainRedDb.toFloat()
-                )
+                delay(35)
             }
+        } catch (t: Throwable) {
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = false,
+                rtaStatusNote = "เครื่องนี้ไม่รองรับการอ่าน Audio Mix โดยตรง (${t.javaClass.simpleName}) กรุณาสลับเป็นไมค์มือถือ"
+            )
         } finally {
             runCatching {
-                audioTrack.stop()
-                audioTrack.release()
+                visualizer?.enabled = false
+                visualizer?.release()
             }
         }
-    }
-
-    private suspend fun coroutineContextIsActive(): Boolean {
-        return kotlinx.coroutines.currentCoroutineContext().isActive
     }
 
     /**
-     * Synthesizes a rich full-range musical demo groove (kick + sub bass + warm stereo pad + shimmer hi-hat)
-     * spanning 38Hz to 16kHz so every EQ band, crossover slope, delay, and effect is clearly audible.
+     * Captures live PCM audio directly from the smartphone microphone for acoustic RTA tuning.
      */
-    private fun synthesizeStudioGroove(t: Double): Pair<Double, Double> {
-        val bpm = 112.0
-        val beatDur = 60.0 / bpm
-        val beatPos = t % beatDur
-        val barIdx = ((t / beatDur).toInt()) % 4
-
-        // 1. Punchy Kick + Sub Bass (42Hz - 95Hz)
-        val kickFreq = 46.0 + 75.0 * exp(-beatPos * 26.0)
-        val kick = sin(2.0 * PI * kickFreq * beatPos) * exp(-beatPos * 6.5) * 0.42
-
-        val subNote = when (barIdx) {
-            0 -> 55.0   // A1
-            1 -> 65.41  // C2
-            2 -> 73.42  // D2
-            else -> 49.0 // G1
+    @SuppressLint("MissingPermission")
+    private suspend fun runMicrophoneLoop() {
+        if (!hasRecordAudioPermission()) {
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = false,
+                hasAudioPermission = false,
+                rtaStatusNote = "กรุณาอนุญาตสิทธิ์ไมโครโฟนเพื่ออ่านสเปคตรัมสด"
+            )
+            return
         }
-        val subBass = (sin(2.0 * PI * subNote * t) + 0.35 * sin(4.0 * PI * subNote * t)) * 0.20
 
-        // 2. Warm Stereo Mid-Range Chord Pad (220Hz - 2.4kHz)
-        val root = subNote * 4.0
-        val third = root * 1.1892
-        val fifth = root * 1.4983
-        val seventh = root * 1.7818
-        val padL = (sin(2.0 * PI * root * t) +
-            0.7 * sin(2.0 * PI * third * t + 0.3) +
-            0.6 * sin(2.0 * PI * fifth * t) +
-            0.4 * sin(2.0 * PI * seventh * t)) * 0.08
-        val padR = (sin(2.0 * PI * root * t + 0.2) +
-            0.7 * sin(2.0 * PI * third * t + 0.8) +
-            0.6 * sin(2.0 * PI * fifth * t + 0.4) +
-            0.4 * sin(2.0 * PI * seventh * t + 0.5)) * 0.08
+        var recorder: AudioRecord? = null
+        try {
+            val minBytes = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(MIC_BUFFER_FRAMES * 2)
 
-        // 3. Crisp Pluck & High-Frequency Air (3.5kHz - 14kHz)
-        val eighthPos = t % (beatDur * 0.5)
-        val hatEnv = exp(-eighthPos * 42.0)
-        val hatNoise = (sin(2.0 * PI * 6800.0 * t) * cos(2.0 * PI * 9400.0 * t) +
-            sin(2.0 * PI * 12400.0 * t) * 0.5) * hatEnv * 0.14
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBytes
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                _telemetry.value = _telemetry.value.copy(
+                    isRtaActive = false,
+                    rtaStatusNote = "ไม่สามารถเปิดไมโครโฟนบนอุปกรณ์นี้ได้"
+                )
+                return
+            }
 
-        val arpFreq = root * (if ((t / (beatDur * 0.5)).toInt() % 2 == 0) 2.0 else 3.0)
-        val arp = sin(2.0 * PI * arpFreq * t) * exp(-eighthPos * 9.0) * 0.11
+            recorder = rec
+            rec.startRecording()
+            val pcmBuf = ShortArray(MIC_BUFFER_FRAMES)
+            val windowed = DoubleArray(MIC_BUFFER_FRAMES)
 
-        return (kick + subBass + padL + hatNoise + arp) to (kick + subBass + padR - hatNoise * 0.7 + arp * 0.9)
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = true,
+                hasAudioPermission = true,
+                spectrumSource = SpectrumSource.MICROPHONE,
+                rtaStatusNote = "กำลังอ่านสเปคตรัมจากไมโครโฟนมือถือโดยตรง"
+            )
+
+            while (currentCoroutineContext().isActive && rtaEnabled && spectrumSource == SpectrumSource.MICROPHONE) {
+                val read = rec.read(pcmBuf, 0, MIC_BUFFER_FRAMES)
+                if (read > 0) {
+                    val frames = read.coerceAtMost(MIC_BUFFER_FRAMES)
+                    for (i in 0 until frames) {
+                        windowed[i] = (pcmBuf[i] / 32768.0) * hannWindow[i]
+                    }
+                    for (i in frames until MIC_BUFFER_FRAMES) {
+                        windowed[i] = 0.0
+                    }
+
+                    val rawBands = FloatArray(BAND_COUNT)
+                    for (band in 0 until BAND_COUNT) {
+                        val coeff = rtaCosCoeffs[band]
+                        var s0: Double
+                        var s1 = 0.0
+                        var s2 = 0.0
+                        for (n in 0 until MIC_BUFFER_FRAMES step 2) {
+                            s0 = windowed[n] + coeff * s1 - s2
+                            s2 = s1
+                            s1 = s0
+                        }
+                        val power = (s1 * s1 + s2 * s2 - s1 * s2 * coeff).coerceAtLeast(0.0)
+                        val mag = sqrt(power) / (MIC_BUFFER_FRAMES * 0.25)
+                        val dbVal = 20.0 * log10(mag + 1e-4) + rtaGainDb
+                        rawBands[band] = ((dbVal + 54.0) / 54.0).toFloat().coerceIn(0f, 1f)
+                    }
+                    publishSpectrumFrame(rawBands)
+                } else {
+                    delay(20)
+                }
+            }
+        } catch (t: Throwable) {
+            _telemetry.value = _telemetry.value.copy(
+                isRtaActive = false,
+                rtaStatusNote = "ไม่สามารถอ่านไมโครโฟนได้ (${t.localizedMessage ?: "AudioRecord error"})"
+            )
+        } finally {
+            runCatching {
+                recorder?.stop()
+                recorder?.release()
+            }
+        }
+    }
+
+    private fun publishSpectrumFrame(rawBands: FloatArray) {
+        val cfg = currentConfig
+        val fx = cfg.effects
+        val chL = cfg.channels.getOrElse(0) { cfg.channels.first() }
+        val chR = cfg.channels.getOrElse(1) { chL }
+        val chSub = cfg.channels.getOrElse(2) { chL }
+
+        val alpha = rtaSmoothing.alpha
+        val activeDb = activeChannelResponseDb
+        val lResp = leftResponseLinear
+        val rResp = rightResponseLinear
+        val sResp = subResponseLinear
+        val masterScale = if (fx.masterMuted) 0f else dbToLinear(fx.masterVolumeDb.toDouble()).toFloat().coerceAtMost(1.4f)
+
+        var peakL = 0f
+        var peakR = 0f
+        var peakSub = 0f
+
+        for (b in 0 until BAND_COUNT) {
+            val baseVal = rawBands[b]
+            val dspAdj = if (rtaDspWeighted && !fx.globalBypass) {
+                (baseVal + (activeDb[b] / 54f)).coerceIn(0f, 1f)
+            } else {
+                baseVal
+            }
+            val smoothed = smoothedBars[b] * alpha + dspAdj * (1f - alpha)
+            smoothedBars[b] = smoothed
+
+            val lVal = if (chL.muted || fx.masterMuted) 0f
+            else (baseVal * lResp[b] * dbToLinear(chL.levelDb.toDouble()).toFloat() * masterScale).coerceIn(0f, 1f)
+            val rVal = if (chR.muted || fx.masterMuted) 0f
+            else (baseVal * rResp[b] * dbToLinear(chR.levelDb.toDouble()).toFloat() * masterScale).coerceIn(0f, 1f)
+            val subVal = if (chSub.muted || fx.masterMuted) 0f
+            else (baseVal * sResp[b] * dbToLinear(chSub.levelDb.toDouble()).toFloat() * masterScale).coerceIn(0f, 1f)
+
+            if (lVal > peakL) peakL = lVal
+            if (rVal > peakR) peakR = rVal
+            if (b <= 10 && subVal > peakSub) peakSub = subVal
+        }
+
+        val maxPeak = maxOf(peakL, peakR)
+        val thresholdLin = dbToLinear(fx.compThresholdDb.toDouble()).toFloat()
+        val gainRedDb = if (fx.compressorEnabled && !fx.globalBypass && maxPeak > thresholdLin && maxPeak > 1e-4f) {
+            val overDb = 20.0 * log10(maxPeak / thresholdLin)
+            (overDb * (1.0 - 1.0 / fx.compRatio.coerceAtLeast(1.0f))).toFloat().coerceAtLeast(0f)
+        } else 0f
+
+        _telemetry.value = _telemetry.value.copy(
+            spectrumBars = smoothedBars.copyOf(),
+            masterLeftLevel = peakL,
+            masterRightLevel = peakR,
+            channelLevels = floatArrayOf(peakL, peakR, peakSub),
+            gainReductionDb = gainRedDb,
+            spectrumSource = spectrumSource,
+            isRtaActive = true
+        )
     }
 
     private fun dbToLinear(db: Double): Double = 10.0.pow(db / 20.0)
