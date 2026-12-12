@@ -1,11 +1,44 @@
-<div align="center">
+# Jile DSP Tune
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+แอพพลิเคชัน Android (Kotlin + Jetpack Compose + Material 3) สำหรับปรับจูนระบบเสียงรถยนต์และสตูดิโอแบบเรียลไทม์ รองรับการทำงานทั้ง **แนวตั้ง (Portrait)** และ **แนวนอน (Landscape)** พร้อมระบบเชื่อมต่อบลูทูธ **Jile DSP**
 
-  <h1>Built with AI Studio</h2>
+## ความสามารถหลัก (Features)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **10-Band Parametric & Graphic EQ (PEQ/GEQ):** กราฟ Frequency Response (20 Hz – 20 kHz) แบบ Interactive ลากจุดบนกราฟได้โดยตรง พร้อมกราฟ Live 32-Band RTA Spectrum, ปรับ `Fre`, `Q`, `Gain`, `Peak/LowShelf/HighShelf`, `PASS` (Bypass), `RST` (Reset), `ALL ON/OFF` และ `REORDER`
+- **Multi-Slope Crossover Matrix (8 Channels A–H):** รองรับ `HP Filter` และ `LP Filter` แบบ `Butterworth`, `Linkwitz-Riley`, `Bessel` ความชัน `OFF` และ `6` ถึง `48 dB/Oct` พร้อมระบบเชื่อมคู่ (`Link 1-2 / 3-4 / 5-6 / 7-8`) และ `Grouping (Front / Rear / Bass / All)`
+- **Time Alignment & Polarity:** แผนผังห้องโดยสารรถ (RHD Stage), คำนวณ Auto Delay จากระยะห่างลำโพง (`MS / CM / INCH`) และสลับ `Phase 0° / 180°`
+- **Real-Time Audio DSP & FX Engine:** ประมวลผลเสียง PCM 44.1 kHz แบบเรียลไทม์ (Biquad Double-Precision + Delay Ring Buffer + Schroeder Reverb + Mid/Side Stereo Widener + Dynamic Compressor/Limiter + Dynamic Bass) เล่นได้ทั้ง Demo Track, Pink Noise, Sine Sweep 20Hz–20kHz, Sub Bass Pulse หรือเลือกไฟล์เสียงจากเครื่อง
+- **Save, Reuse & Share Presets:** บันทึกค่าการจูนลงฐานข้อมูล Room ในเครื่อง ปักหมุดแถบสลับด่วน และแชร์ออกเป็นไฟล์ `.jiledsp` หรือโค้ดข้อความ `JILE-DSP-v1:...` เพื่อส่งต่อและ Import ใช้งานข้ามเครื่องได้
+- **Jile Bluetooth Communication:** รองรับการสแกนและเชื่อมต่อทั้ง Classic SPP (RFCOMM) และ BLE GATT พร้อมเฟรมโปรโตคอล `0xAA 0x55`, Auto-Sync เรียลไทม์, ช่องบันทึกฮาร์ดแวร์ `M1–M6` และโหมดทดสอบโปรโตคอล Loopback
+- **คู่มือการใช้งานเบื้องต้นในแอป:** คู่มือภาษาไทยแบบทีละขั้นตอนพร้อมปุ่มลัดไปยังแต่ละหน้าจูนเสียง
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## โครงสร้างโปรเจกต์ (Project Structure)
 
-</div>
+- `app/src/main/java/com/example/dsp/` — `DspModels.kt`, `BiquadMath.kt`, `RealTimeDspEngine.kt`
+- `app/src/main/java/com/example/bluetooth/` — `JileProtocol.kt`, `JileBluetoothManager.kt`
+- `app/src/main/java/com/example/data/` — `PresetDatabase.kt` (Room), `DspJsonCodec.kt`, `PresetShareHelper.kt`
+- `app/src/main/java/com/example/ui/` — `DspViewModel.kt`, `DspConsoleApp.kt`, `components/`, `screens/`
+
+## การ Build & Run จาก GitHub
+
+### 1. เตรียม Debug Keystore (สำหรับเครื่อง Local / CI)
+โปรเจกต์ใช้ `debug.keystore` ที่ถูกเข้ารหัสเก็บไว้ใน `debug.keystore.base64` ให้ถอดรหัสก่อน build:
+
+```bash
+base64 -d debug.keystore.base64 > debug.keystore
+```
+
+*(บน Windows PowerShell: `[IO.File]::WriteAllBytes("debug.keystore", [Convert]::FromBase64String((Get-Content debug.keystore.base64 -Raw)))`)*
+
+### 2. ทดสอบและ Build APK
+```bash
+./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebug
+```
+
+ไฟล์ APK จะถูกสร้างที่ `app/build/outputs/apk/debug/app-debug.apk` หรือสามารถดาวน์โหลดอัตโนมัติจากแท็บ **Actions** บน GitHub เมื่อ Push โค้ดขึ้น Repository
+
+### 3. เปิดใน Android Studio
+1. Clone repository แล้วรันคำสั่งถอดรหัส `debug.keystore` ด้านบน
+2. เปิดโฟลเดอร์โปรเจกต์ใน Android Studio (JDK 17+ / Android SDK 36)
+3. กด Sync Gradle และ Run บนสมาร์ทโฟนหรือ Emulator

@@ -1,0 +1,6 @@
+{
+  "name": "Jile DSP Tune",
+  "description": "Mobile car & studio audio DSP tuner with 10-band parametric EQ, multi-slope crossovers, time alignment, real-time audio effects, preset sharing, and Jile Bluetooth DSP hardware control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
