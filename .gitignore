@@ -22,4 +22,6 @@ debug.keystore
 *.apk
 *.aab
 *.jks
+/dist/
+
 

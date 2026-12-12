@@ -30,15 +30,21 @@ base64 -d debug.keystore.base64 > debug.keystore
 
 *(บน Windows PowerShell: `[IO.File]::WriteAllBytes("debug.keystore", [Convert]::FromBase64String((Get-Content debug.keystore.base64 -Raw)))`)*
 
-### 2. ทดสอบและ Build APK
+### 2. ดาวน์โหลดไฟล์ APK จาก GitHub เพื่อติดตั้งบนมือถือ
+1. กดเข้าไปที่แท็บ **Actions** บนหน้า GitHub Repository ของคุณ
+2. เลือก Workflow ล่าสุด (**Android CI & APK Release**) ที่ทำงานเสร็จแล้ว
+3. เลื่อนลงไปด้านล่างที่หัวข้อ **Artifacts** แล้วกดดาวน์โหลด **`Jile-DSP-Tune-APK`** (แตกไฟล์ ZIP จะได้ **`Jile-DSP-Tune.apk`** นำไปติดตั้งบนสมาร์ทโฟน Android ได้ทันที)
+4. *(ทางเลือก)* หากต้องการสร้างลิงก์ดาวน์โหลดตรงในหน้า **Releases** ให้สร้าง Tag เช่น `v1.0.0` แล้ว Push (`git tag v1.0.0 && git push origin v1.0.0`) ระบบจะแนบไฟล์ `.apk` ให้อัตโนมัติ
+
+### 3. ทดสอบและ Build APK ด้วยตนเอง (Local CLI)
 ```bash
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ```
 
-ไฟล์ APK จะถูกสร้างที่ `app/build/outputs/apk/debug/app-debug.apk` หรือสามารถดาวน์โหลดอัตโนมัติจากแท็บ **Actions** บน GitHub เมื่อ Push โค้ดขึ้น Repository
+ไฟล์ APK จะถูกสร้างที่ `app/build/outputs/apk/debug/app-debug.apk`
 
-### 3. เปิดใน Android Studio
+### 4. เปิดใน Android Studio
 1. Clone repository แล้วรันคำสั่งถอดรหัส `debug.keystore` ด้านบน
-2. เปิดโฟลเดอร์โปรเจกต์ใน Android Studio (JDK 17+ / Android SDK 36)
+2. เปิดโฟลเดอร์โปรเจกต์ใน Android Studio (JDK 21 / Android SDK 36)
 3. กด Sync Gradle และ Run บนสมาร์ทโฟนหรือ Emulator
